@@ -1700,45 +1700,67 @@ pub fn picture_context(path: &str) -> Result<Attached, String> {
     })
 }
 
+/// Each snip gets a number; an older snip still waiting stops when a newer one starts.
+static SNIP_RUN: AtomicU64 = AtomicU64::new(0);
+
+/// Open Windows' region snipping overlay straight away (no helper process).
+fn open_snipping() -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = |t: &str| t.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (verb, uri) = (wide("open"), wide("ms-screenclip:"));
+    // ShellExecute returns a value above 32 on success.
+    let r = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), uri.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    r as isize > 32
+}
+
+/// The picture on the clipboard, if there is one. Right after a snip the
+/// clipboard can still be busy, so this tries for a moment.
+fn clipboard_picture() -> Option<image::DynamicImage> {
+    for _ in 0..15 {
+        match crate::winclip::read_with(false) {
+            Some(crate::winclip::Content::Image(crate::winclip::Image::Png(b))) => return image::load_from_memory(&b).ok(),
+            Some(crate::winclip::Content::Image(crate::winclip::Image::Rgba { width, height, pixels })) => {
+                return image::RgbaImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageRgba8)
+            }
+            // Something else was copied (text, files): not a snip.
+            Some(_) => return None,
+            // Busy, or the picture isn't there yet.
+            None => std::thread::sleep(Duration::from_millis(60)),
+        }
+    }
+    None
+}
+
 /// Snip: open Windows' own region snipping, then put the picture in Ask.
-/// Windows copies a finished snip to the clipboard; Ask waits for that
-/// (up to two minutes, so a cancelled snip just ends quietly).
+/// Windows copies a finished snip to the clipboard; Ask watches for that for
+/// two minutes. Pressing Snip again starts afresh (a cancelled snip never
+/// blocks the next one).
 pub fn snip(app: &AppHandle) {
-    use std::sync::atomic::AtomicBool;
-    static RUNNING: AtomicBool = AtomicBool::new(false);
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    let run = SNIP_RUN.fetch_add(1, Ordering::SeqCst) + 1;
+    let seq = || unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+    let start = seq();
+    // The island steps out of the way of the overlay.
+    let _ = app.emit("ask:snipping", ());
+    if !open_snipping() {
+        let _ = app.emit("ask:picture-error", "Couldn't open Windows' snipping. Press Win+Shift+S, then paste the picture into Ask.");
         return;
     }
-    // The island steps out of the way of the snipping overlay.
-    let _ = app.emit("ask:snipping", ());
     let app = app.clone();
     std::thread::spawn(move || {
-        let seq = || unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
-        let start = seq();
-        std::thread::sleep(Duration::from_millis(250));
-        let launched = std::process::Command::new("explorer.exe").arg("ms-screenclip:").spawn();
-        if launched.is_err() {
-            let _ = app.emit("ask:picture-error", "Couldn't open Windows' snipping. Press Win+Shift+S, then paste the picture into Ask.");
-            RUNNING.store(false, Ordering::SeqCst);
-            return;
-        }
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         let mut last = start;
-        while std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(300));
+        while std::time::Instant::now() < deadline && SNIP_RUN.load(Ordering::SeqCst) == run {
+            std::thread::sleep(Duration::from_millis(80));
             let now = seq();
             if now == last {
                 continue;
             }
             last = now;
-            let img = match crate::winclip::read_with(false) {
-                Some(crate::winclip::Content::Image(crate::winclip::Image::Png(b))) => image::load_from_memory(&b).ok(),
-                Some(crate::winclip::Content::Image(crate::winclip::Image::Rgba { width, height, pixels })) => {
-                    image::RgbaImage::from_raw(width, height, pixels).map(image::DynamicImage::ImageRgba8)
+            if let Some(img) = clipboard_picture() {
+                if SNIP_RUN.load(Ordering::SeqCst) != run {
+                    return;
                 }
-                _ => None,
-            };
-            if let Some(img) = img {
                 match save_picture(img) {
                     Ok(p) => {
                         crate::windows::open_tab(&app, "ask");
@@ -1748,10 +1770,9 @@ pub fn snip(app: &AppHandle) {
                         let _ = app.emit("ask:picture-error", e);
                     }
                 }
-                break;
+                return;
             }
         }
-        RUNNING.store(false, Ordering::SeqCst);
     });
 }
 
