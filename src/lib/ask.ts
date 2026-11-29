@@ -32,6 +32,47 @@ export interface AskPicture {
   height: number;
 }
 
+/** One-click setup (src-tauri/src/ask_setup.rs). */
+export interface RecommendedModel {
+  name: string;
+  title: string;
+  blurb: string;
+  downloadGb: number;
+  minRamGb: number;
+}
+
+export interface SetupStatus {
+  ollamaInstalled: boolean;
+  ollamaRunning: boolean;
+  installed: string[];
+  catalog: RecommendedModel[];
+  ramGb: number;
+  suggested: string;
+}
+
+/** Progress of installing Ollama, a model, or a key saved from the clipboard. */
+export interface SetupEvent {
+  /** "ollama", a model name, or "gemini" / "groq" / "tavily" for keys. */
+  target: string;
+  step: "downloading" | "checking" | "installing" | "starting" | "pulling" | "done" | "error" | "saved";
+  doneBytes: number;
+  totalBytes: number;
+  message: string;
+}
+
+export const onSetup = (cb: (e: SetupEvent) => void): Promise<UnlistenFn> => listen<SetupEvent>("ask:setup", (e) => cb(e.payload));
+
+export const setupApi = {
+  status: () => invoke<SetupStatus>("ask_setup_status"),
+  installOllama: () => invoke<void>("ask_install_ollama"),
+  startOllama: () => invoke<boolean>("ask_start_ollama"),
+  pull: (model: string) => invoke<void>("ask_pull_model", { model }),
+  cancelPull: () => invoke<void>("ask_cancel_pull"),
+  /** After opening a key page: a copied key of this kind is saved by itself. */
+  watchKey: (provider: "gemini" | "groq" | "tavily") => invoke<void>("ask_watch_key", { provider }),
+  stopWatch: () => invoke<void>("ask_stop_watch_key"),
+};
+
 export const onAskPicture = (cb: (p: AskPicture) => void): Promise<UnlistenFn> => listen<AskPicture>("ask:picture", (e) => cb(e.payload));
 export const onAskPictureError = (cb: (msg: string) => void): Promise<UnlistenFn> =>
   listen<string>("ask:picture-error", (e) => cb(e.payload));
@@ -49,6 +90,8 @@ export interface AskView {
   context: AskContext[];
   /** The answer in progress is waiting on a web search. */
   searching: boolean;
+  /** Which providers can answer right now. */
+  ready: { gemini: boolean; groq: boolean; ollama: boolean };
 }
 
 export type AskProvider = "gemini" | "groq" | "ollama";

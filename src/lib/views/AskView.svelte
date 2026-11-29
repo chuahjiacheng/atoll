@@ -87,6 +87,21 @@
   }
   const SUGGESTIONS = ["Explain a regex", "Write a commit message", "Summarise a paragraph"];
 
+  /** Who answers, right in the tab. One that isn't set up opens Quick setup. */
+  const WHO: { id: "ollama" | "gemini" | "groq"; label: string }[] = [
+    { id: "ollama", label: "Local" },
+    { id: "gemini", label: "Gemini" },
+    { id: "groq", label: "Groq" },
+  ];
+  function pick(id: "ollama" | "gemini" | "groq", ok: boolean) {
+    if (!view || view.provider === id) return;
+    if (!ok) {
+      settingsApi.openDashboard("ask");
+      return;
+    }
+    settingsApi.update({ ask: { provider: id } }).catch((e) => (error = String(e)));
+  }
+
   function apply(v: AskView) {
     const screenNew = !view?.context.includes("screen") && v.context.includes("screen");
     view = v;
@@ -237,20 +252,33 @@
 {#if view && !view.hasKey}
   <div class="empty-state">
     <Pip mood="curious" {tone} size={64} />
-    {#if view.provider === "groq"}
-      <div class="title">Add a free Groq key to start</div>
-      <div class="hint">Ask is set to use Groq. A key from the Groq console is free and takes a minute to make.</div>
-    {:else}
-      <div class="title">Add a free Gemini key to start</div>
-      <div class="hint">Ask uses Google's Gemini. A key from Google AI Studio is free and takes a minute to make.</div>
-    {/if}
-    <GButton label="Open Settings → Ask" icon="sparkle" iconSize={16} variant="filled" onclick={() => settingsApi.openDashboard("ask")} />
+    <div class="title">Set up Ask in a minute</div>
+    <div class="hint">Run it free on this PC (one click installs everything), or use a free Gemini key: Atoll opens the page and saves the key when you copy it.</div>
+    <GButton label="Set up Ask" icon="sparkle" iconSize={16} variant="filled" onclick={() => settingsApi.openDashboard("ask")} />
   </div>
 {:else}
   <div class="ask">
     <div class="head">
       <span class="label strong">Ask</span>
-      {#if chip}<span class="model label" title="Change this in Settings → Ask">{chip}</span>{/if}
+      {#if view}
+        <div class="who" role="radiogroup" aria-label="Who answers">
+          {#each WHO as w (w.id)}
+            {@const on = view.provider === w.id}
+            {@const ok = view.ready?.[w.id] ?? true}
+            <button
+              type="button"
+              role="radio"
+              aria-checked={on}
+              class="who-opt"
+              class:on
+              class:unset={!ok}
+              disabled={!!busy}
+              title={on ? `${chip} answers. Change models in Settings → Ask.` : ok ? `Answer with ${w.label}` : `${w.label} isn't set up yet: opens Quick setup`}
+              onclick={() => pick(w.id, ok)}
+            >{w.label}</button>
+          {/each}
+        </div>
+      {/if}
       <span class="spacer"></span>
       {#if messages.length}
         <GButton label="New chat" icon="plus" iconSize={16} onclick={() => askApi.clear()} />
@@ -385,15 +413,23 @@
 <style>
   .ask { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-8); }
   .head { display: flex; align-items: center; gap: var(--sp-8); min-height: 32px; }
-  .model {
-    padding: 2px var(--sp-8);
-    border-radius: var(--r-pill);
-    background: var(--c-surface-card);
-    color: var(--c-muted);
-    font-family: var(--font-code);
-    font-size: var(--fs-label);
-  }
   .spacer { flex: 1; }
+  .who { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-pill); background: var(--c-surface-card); }
+  .who-opt {
+    border: none;
+    background: transparent;
+    color: var(--c-muted);
+    font: inherit;
+    font-size: var(--fs-label);
+    padding: 2px var(--sp-10);
+    border-radius: var(--r-pill);
+    cursor: pointer;
+  }
+  .who-opt:hover:not(:disabled) { color: var(--c-ink); background: var(--c-hover); }
+  .who-opt.on { background: var(--c-accent); color: var(--c-accent-ink); }
+  .who-opt.unset:not(.on) { opacity: 0.6; }
+  .who-opt:disabled { cursor: default; }
+  .who-opt:focus-visible { outline: none; box-shadow: inset 0 0 0 var(--focus-width) var(--c-accent); }
 
   .log {
     flex: 1;

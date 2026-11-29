@@ -509,6 +509,16 @@ pub struct AskView {
     pub context: Vec<String>,
     /// The answer in progress is waiting on a web search.
     pub searching: bool,
+    /// Which providers can answer right now (for the switcher in the Ask tab).
+    pub ready: Ready,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Ready {
+    pub gemini: bool,
+    pub groq: bool,
+    /// Ollama is installed (Ask starts it when needed).
+    pub ollama: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -584,7 +594,8 @@ pub fn view(app: &AppHandle) -> AskView {
     let has_key = provider_plan(&provider, true, load_key().is_some(), load_named(GROQ_KEY).is_some()).is_ok();
     let context = allowed_context(app);
     let searching = app.state::<AskState>().searching.load(Ordering::SeqCst);
-    AskView { messages, busy: (busy != 0).then_some(busy), has_key, provider, model, context, searching }
+    let ready = Ready { gemini: load_key().is_some(), groq: load_named(GROQ_KEY).is_some(), ollama: crate::ask_setup::ollama_exe().is_some() };
+    AskView { messages, busy: (busy != 0).then_some(busy), has_key, provider, model, context, searching, ready }
 }
 
 fn emit(app: &AppHandle) {
@@ -960,7 +971,7 @@ pub async fn warm_local(app: &AppHandle) {
         let s = s.settings.lock().unwrap();
         (s.ask.provider.clone(), s.ask.ollama_model.clone())
     };
-    if provider != "ollama" {
+    if provider != "ollama" || !crate::ask_setup::start_ollama().await {
         return;
     }
     let model = if picked.is_empty() {
@@ -1147,6 +1158,10 @@ async fn start_openai(app: &AppHandle, provider: Provider, contents: &[Value], r
             (format!("{GROQ_API}/chat/completions"), Some(key), model)
         }
         _ => {
+            // Ollama not running (e.g. after a restart): start it quietly.
+            if !crate::ask_setup::start_ollama().await {
+                return Err("Ollama isn't installed. Settings → Ask → Quick setup installs it in one click.".into());
+            }
             let model = if picked.is_empty() {
                 ollama_models().await?.into_iter().next().ok_or("Ollama has no models yet. Run \u{201c}ollama pull qwen3.5:9b\u{201d} (or another model) first.")?
             } else {

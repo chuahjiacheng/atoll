@@ -2,7 +2,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import GButton from "../../lib/glass/GButton.svelte";
-  import { AI_STUDIO_KEYS, GROQ_KEYS, OLLAMA_DOWNLOAD, OLLAMA_KEYS, TAVILY_KEYS, askApi, onAsk, type AskUsage, type SearchProvider } from "../../lib/ask";
+  import { AI_STUDIO_KEYS, GROQ_KEYS, OLLAMA_DOWNLOAD, OLLAMA_KEYS, TAVILY_KEYS, askApi, onAsk, onSetup, setupApi, type AskUsage, type SearchProvider } from "../../lib/ask";
   import type { Settings } from "../../lib/settings";
   import { change, toast } from "../store.svelte";
   import Section from "../ui/Section.svelte";
@@ -12,6 +12,7 @@
   import SegRow from "../ui/SegRow.svelte";
   import Badge from "../ui/Badge.svelte";
   import ApiKeyRow from "../ui/ApiKeyRow.svelte";
+  import AskQuickSetup from "../ui/AskQuickSetup.svelte";
 
   let { s }: { s: Settings } = $props();
 
@@ -29,7 +30,14 @@
     const un = onAsk((v) => {
       if (!v.busy) askApi.usage().then((u) => (usage = u));
     });
-    return () => un.then((f) => f());
+    // Quick setup installed something: the local model list changes.
+    const un2 = onSetup((e) => {
+      if (e.step === "done") checkOllama();
+    });
+    return () => {
+      un.then((f) => f());
+      un2.then((f) => f());
+    };
   });
 
   async function checkOllama() {
@@ -56,6 +64,13 @@
   ]);
   const local = $derived(s.ask.provider === "ollama");
 </script>
+
+<Section
+  title="Quick setup"
+  desc="Everything Ask needs, one click each. On this PC is free, unlimited and private; the free cloud keys are smarter and quicker. You can have them all."
+>
+  <AskQuickSetup {s} />
+</Section>
 
 <Section title="Who answers">
   <SegRow
@@ -133,12 +148,12 @@
       : ollama.running
         ? ollama.models.length
           ? `Running, with ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"} installed.`
-          : "Running, but no models yet. In a terminal, run: ollama pull qwen3.5:9b"
-        : "Not running. Install Ollama, start it, then pull a model (for example: ollama pull qwen3.5:9b)."}
+          : "Running, but no models yet. Quick setup above installs one in a click."
+        : "Not running. Quick setup above installs it; Ask starts it by itself when needed."}
   >
     <Badge kind={ollama?.running ? "connected" : "off"} />
     <GButton label="Check again" icon="reset" iconSize={16} onclick={checkOllama} />
-    {#if ollama && !ollama.running}<GButton label="Get Ollama" icon="external" iconSize={16} onclick={() => open(OLLAMA_DOWNLOAD)} />{/if}
+    {#if ollama && !ollama.running}<GButton label="Start Ollama" onclick={async () => { toast("Starting Ollama"); if (!(await setupApi.startOllama())) open(OLLAMA_DOWNLOAD); checkOllama(); }} />{/if}
   </Row>
   <SelectRow label="Local model" help="Thinking is turned off so answers start in seconds." value={s.ask.ollamaModel} options={ollamaOptions} onchange={(v) => change("ask.ollamaModel", v)} />
 </Section>

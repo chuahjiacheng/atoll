@@ -29,6 +29,7 @@
 
 mod alerts;
 mod ask; // ask-assistant
+mod ask_setup; // ask-assistant: one-click Ollama, models and keys
 mod backdrop;
 mod liquid;
 mod board;
@@ -526,6 +527,41 @@ fn ask_paste_picture(data: String) -> Result<ask::Picture, String> {
 #[tauri::command]
 fn ask_snip(app: AppHandle) {
     ask::snip(&app);
+}
+
+#[tauri::command]
+async fn ask_setup_status() -> ask_setup::SetupStatus {
+    ask_setup::status().await
+}
+
+#[tauri::command]
+fn ask_install_ollama(app: AppHandle) {
+    ask_setup::install_ollama(&app);
+}
+
+#[tauri::command]
+async fn ask_start_ollama() -> bool {
+    ask_setup::start_ollama().await
+}
+
+#[tauri::command]
+fn ask_pull_model(app: AppHandle, model: String) {
+    ask_setup::pull_model(&app, &model);
+}
+
+#[tauri::command]
+fn ask_cancel_pull() {
+    ask_setup::cancel_pull();
+}
+
+#[tauri::command]
+fn ask_watch_key(app: AppHandle, provider: String) {
+    ask_setup::watch_for_key(&app, &provider);
+}
+
+#[tauri::command]
+fn ask_stop_watch_key() {
+    ask_setup::stop_watch();
 }
 
 #[tauri::command]
@@ -1388,6 +1424,13 @@ pub fn run() {
             ask_usage,
             ask_screen_title,
             ask_warm,
+            ask_setup_status,
+            ask_install_ollama,
+            ask_start_ollama,
+            ask_pull_model,
+            ask_cancel_pull,
+            ask_watch_key,
+            ask_stop_watch_key,
             ask_paste_picture,
             ask_snip,
             ask_search_key_status,
