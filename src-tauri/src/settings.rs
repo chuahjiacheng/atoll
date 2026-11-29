@@ -200,8 +200,10 @@ pub struct Claude {
     /// Pop the "finished" peek open when a turn finishes. Off = "Done" in the pill only.
     pub popup_on_done: bool,
     /// An error or "needs you" message clears itself after this many minutes
-    /// (0 = stays until you clear it). "Done" already fades from the pill.
+    /// (0 = stays until you clear it).
     pub clear_after_min: u32,
+    /// "Done" (a finished turn) clears itself after this many seconds (0 = stays).
+    pub done_clear_sec: u32,
     /// Also show Claude chats (claude.ai / desktop Chat tab) in the Agent tab.
     pub show_chats: bool,
     /// What the Agent tab shows: "auto" (Code while it's in use, else chats),
@@ -217,6 +219,7 @@ impl Default for Claude {
             sound_on_done: true,
             popup_on_done: true,
             clear_after_min: 15,
+            done_clear_sec: 15,
             show_chats: true,
             chat_source: "auto".into(),
         }
@@ -805,6 +808,7 @@ impl Settings {
             self.usage.ring_window = "fiveHour".into();
         }
         self.claude.clear_after_min = self.claude.clear_after_min.min(24 * 60);
+        self.claude.done_clear_sec = self.claude.done_clear_sec.min(60 * 60);
         if !matches!(self.claude.chat_source.as_str(), "code" | "chat") {
             self.claude.chat_source = "auto".into();
         }

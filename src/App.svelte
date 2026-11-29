@@ -55,6 +55,7 @@
   import TrayView from "./lib/TrayView.svelte";
   import NoteView from "./lib/NoteView.svelte";
   import AskView from "./lib/views/AskView.svelte"; // ask-assistant
+  import { clearPlan } from "./lib/autoclear";
   import { askApi, onAsk, onAskDelta, type AskView as AskState } from "./lib/ask"; // ask-assistant
   import CalendarView from "./lib/views/CalendarView.svelte";
   import { copyPipLook, pipLook } from "./lib/pipLook.svelte"; // mascot
@@ -452,15 +453,14 @@
     if (target) api.clearSession(target.id).catch((e) => console.error(e));
   }
 
-  // Settings → AI agents → "Clear stuck messages": an error or "needs you" that
-  // nothing has updated for that long clears itself (e.g. after a usage limit).
+  // Settings → AI agents: "Done" clears itself after a few seconds, and an
+  // error or "needs you" that nothing has updated for a while clears itself
+  // (e.g. after a usage limit). Work in progress is never cleared.
   $effect(() => {
-    const mins = settings?.claude.clearAfterMin ?? 15;
-    if (!mins) return;
+    const rule = { doneSec: settings?.claude.doneClearSec ?? 15, stuckMin: settings?.claude.clearAfterMin ?? 15 };
     const asking = new Set(visiblePermissions.map((p) => p.sessionId));
-    const stuck = visibleSessions.filter((s) => (s.status === "error" || s.status === "attention") && !asking.has(s.id));
-    const timers = stuck.map((s) =>
-      setTimeout(() => api.clearSession(s.id).catch(() => {}), Math.max(0, s.updatedAt + mins * 60_000 - Date.now())),
+    const timers = clearPlan(visibleSessions, rule, Date.now(), asking).map((c) =>
+      setTimeout(() => api.clearSession(c.id).catch(() => {}), c.inMs),
     );
     return () => timers.forEach(clearTimeout);
   });

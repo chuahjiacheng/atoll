@@ -164,6 +164,8 @@ export interface Settings {
     soundOnDone: boolean;
     popupOnDone: boolean;
     clearAfterMin: number;
+    /** "Done" clears itself after this many seconds (0 = never). */
+    doneClearSec: number;
     /** Also show Claude chats in the Agent tab. */
     showChats: boolean;
     /** What the Agent tab shows: Code while it is in use (auto), or always one. */

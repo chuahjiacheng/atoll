@@ -150,6 +150,20 @@
     onchange={(v) => change("claude.popupOnDone", v)}
   />
   <SelectRow
+    label="Clear Done messages"
+    help="After a task finishes, Done stays in the island this long, then goes. Messages while Claude is working always stay."
+    value={String(s.claude.doneClearSec ?? 15)}
+    options={[
+      { v: "5", label: "After 5 seconds" },
+      { v: "15", label: "After 15 seconds" },
+      { v: "30", label: "After 30 seconds" },
+      { v: "60", label: "After 1 minute" },
+      { v: "300", label: "After 5 minutes" },
+      { v: "0", label: "Never" },
+    ]}
+    onchange={(v) => change("claude.doneClearSec", Number(v))}
+  />
+  <SelectRow
     label="Clear stuck messages"
     help="An error (like a usage limit) or a Needs you message clears itself after this long. You can always clear one sooner with the × on its status in the island, or its shortcut (Hotkeys)."
     value={String(s.claude.clearAfterMin ?? 15)}
