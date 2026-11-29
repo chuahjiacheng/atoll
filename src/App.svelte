@@ -117,6 +117,12 @@
   let clipboardView = $state<ReturnType<typeof ClipboardView>>();
   let noteView = $state<ReturnType<typeof NoteView>>();
   let askView = $state<ReturnType<typeof AskView>>(); // ask-assistant
+  // The one Ask view moves between the full Ask tab and the compact window,
+  // so both always show the same chat, draft, pictures and scroll.
+  let askMounted = $state(false);
+  let askNode = $state<HTMLDivElement>();
+  let askPaneHost = $state<HTMLDivElement>();
+  let askMiniHost = $state<HTMLDivElement>();
   let permPeek = $state<ReturnType<typeof PermissionPeek>>();
 
   // ---------- modules ----------
@@ -266,7 +272,58 @@
     });
     return Promise.resolve();
   }
-  const mode = $derived<"pill" | "peek" | "panel">(perm || asking ? "peek" : expanded ? "panel" : digest || finished ? "peek" : "pill");
+  // ---------- the compact Ask window (hover the side button) ----------
+  let orbHover = $state(false);
+  let miniOpen = $state(false);
+  let miniTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A short pause before opening, so a pointer just passing by doesn't. */
+  const MINI_INTENT_MS = 90;
+  function setOrbHover(on: boolean) {
+    orbHover = on;
+    clearTimeout(miniTimer);
+    if (on) miniTimer = setTimeout(() => (miniOpen = true), MINI_INTENT_MS);
+  }
+  function closeMini() {
+    clearTimeout(miniTimer);
+    miniOpen = false;
+  }
+  const miniAllowed = $derived(!!settings?.appearance.orb && !!settings?.modules.ask);
+  const miniShown = $derived(miniOpen && miniAllowed && !pinned && !previewExpanded && !dropping);
+  // Open while the pointer is on the button or the window, or you are typing
+  // in it; closes a moment after neither is true (the same grace as the island).
+  $effect(() => {
+    if (!miniOpen) return;
+    if (!miniAllowed) {
+      miniOpen = false;
+      return;
+    }
+    if (orbHover || hovering || (inputFocused && windowFocused)) return;
+    const id = setTimeout(() => (miniOpen = false), seconds("--dur-hover-grace") * 1000);
+    return () => clearTimeout(id);
+  });
+  const mode = $derived<"pill" | "peek" | "panel" | "mini">(
+    perm || asking ? "peek" : miniShown ? "mini" : expanded ? "panel" : digest || finished ? "peek" : "pill",
+  );
+  /** Wide enough to cover the side button's spot, so the pointer stays on it as it opens. */
+  const miniW = $derived.by(() => {
+    void sizeKey; // the size tokens follow the island's size settings
+    return Math.max(px("--ask-mini-w"), pillW + 2 * (px("--orb-gap") + px("--pill-h")) + 16);
+  });
+  $effect(() => {
+    if (mode === "mini" || (mode === "panel" && tab === "ask")) askMounted = true;
+  });
+  $effect(() => {
+    if (mode === "mini") askView?.wake();
+  });
+  // Move the Ask view to the window that is showing it.
+  $effect(() => {
+    const host = mode === "mini" ? askMiniHost : mode === "panel" && tab === "ask" ? askPaneHost : undefined;
+    if (!askNode || !host || askNode.parentElement === host) return;
+    const hadFocus = askNode.contains(document.activeElement);
+    host.appendChild(askNode);
+    askView?.settle();
+    if (hadFocus) askView?.focus();
+  });
   // ---------- which state gets the pill (src-tauri/src/arbiter.rs) ----------
   // Every source only says what it has to offer; the arbiter decides. Needs
   // you and errors come first, then the focus timer, then agent status, an
@@ -387,6 +444,7 @@
   }
 
   function openPanel(t = chosenTab) {
+    closeMini();
     chosenTab = t;
     pinned = true;
     pinnedByUser = true;
@@ -541,6 +599,7 @@
       onLyrics((l) => (lyrics = l)),
       onClipboard((c) => (lastClip = c[0] ?? null)),
       onHover(setHover),
+      listen<boolean>("orb-hover", (e) => setOrbHover(e.payload)),
       listen("toggle-pin", () => (pinned ? done() : openPanel(tab))),
       listen<boolean>("preview-expand", (e) => (previewExpanded = e.payload)),
       listen<string>("open-tab", (e) => openTab(e.payload)),
@@ -802,7 +861,7 @@
 
   // What the island is showing and why, for the dev overlay and the test harness.
   const islandState = $derived(
-    mode === "panel"
+    mode === "panel" || mode === "mini"
       ? "panel"
       : mode === "peek"
         ? perm?.questions?.length
@@ -818,6 +877,7 @@
   );
   const islandReason = $derived.by(() => {
     if (mode === "panel") return hovering ? "pointer is over the island" : pinned ? "opened by click or hotkey" : dropping ? "something is being dragged in" : previewExpanded ? "shown open by Settings" : "a text box has focus";
+    if (mode === "mini") return "pointer is on the side button or its Ask window";
     if (mode === "peek") return perm ? "a permission request or question is waiting" : asking ? "Claude asked a question" : digest ? "break started: what was held during focus" : "a task just finished";
     // The pill: the arbiter's own reason (until its answer for a state that just ended arrives, the next in its order).
     return decision && decision.pill === pillKey && !decision.surface ? decision.reason : pillKey === "idle" ? "nothing to show" : `next in the arbiter's order: ${pillKey}`;
@@ -871,6 +931,7 @@
     <Shell
       {mode}
       {pillW}
+      {miniW}
       quiet={pillState === "idle"}
       {sizeKey}
       {signal}
@@ -878,6 +939,7 @@
       bind:el={shellEl}
       peek={perm || asking || digest || finished ? peekLayer : undefined}
       panel={panelMounted ? panelLayer : undefined}
+      mini={askMounted ? miniLayer : undefined}
     >
       {#snippet pill()}
         <!-- One block per state: when the state changes, the old content
@@ -1011,6 +1073,18 @@
       {/if}
     {/snippet}
 
+    {#snippet miniLayer()}
+      <div class="mini" bind:this={askMiniHost}></div>
+    {/snippet}
+    {#if askMounted && tabs.some((t) => t.id === "ask")}
+      <!-- Parked here until the full tab or the compact window takes it. -->
+      <div class="ask-park" hidden>
+        <div class="ask-node" bind:this={askNode}>
+          <AskView bind:this={askView} {tone} compact={mode === "mini"} onExpand={() => openTab("ask")} />
+        </div>
+      </div>
+    {/if}
+
     {#snippet panelLayer()}
       <Panel
         {tabs}
@@ -1055,7 +1129,7 @@
           {:else if id === "note"}
             <NoteView bind:this={noteView} />
           {:else if id === "ask"}
-            <AskView bind:this={askView} {tone} /><!-- ask-assistant -->
+            <div class="ask-host" bind:this={askPaneHost}></div><!-- ask-assistant: the Ask view moves in here -->
           {:else if id === "calendar"}
             <CalendarView
               status={calStatus}
@@ -1094,6 +1168,15 @@
   }
   /* As wide as the island, so the side button can sit just past its edge. */
   .island { position: relative; }
+  .mini {
+    box-sizing: border-box;
+    height: 100%;
+    padding: var(--sp-12) var(--sp-16);
+    display: flex;
+    flex-direction: column;
+  }
+  .ask-host { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .ask-node { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   /* Dev overlay: just under the island, kept inside the window when the panel is open. */
   .dev {
     position: absolute;

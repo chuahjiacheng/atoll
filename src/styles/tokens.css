@@ -286,6 +286,9 @@
   /* ---- mascot: end ---- */
   /* Side button (Orb.svelte): the blue Ask star (same in both themes) */
   --orb-gap: 8px;
+  /* The compact Ask window the side button opens on hover */
+  --ask-mini-w: 440px;
+  --ask-mini-h: 380px;
   --c-orb-1: #1f6bff;
   --c-orb-2: #6aa8ff;
 

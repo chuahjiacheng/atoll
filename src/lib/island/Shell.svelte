@@ -21,12 +21,13 @@
   import { metrics } from "./metrics";
   import { sendMotion, startClock } from "./native";
 
-  export type ShellMode = "pill" | "peek" | "panel";
+  export type ShellMode = "pill" | "peek" | "panel" | "mini";
   export type Signal = "busy" | "done" | "error" | "accent" | null;
 
   let {
     mode,
     pillW,
+    miniW = 420,
     quiet = false,
     signal = null,
     progress = null,
@@ -34,11 +35,14 @@
     pill,
     peek,
     panel,
+    mini,
     el = $bindable(),
   }: {
     mode: ShellMode;
     /** How wide the collapsed pill should be (px), resolved from its width contract. */
     pillW: number;
+    /** Width of the compact Ask window (px). */
+    miniW?: number;
     /** The pill shows no text (idle): it may be more see-through. */
     quiet?: boolean;
     signal?: Signal;
@@ -51,16 +55,19 @@
     peek?: Snippet;
     /** Rendered once, then kept (hidden) so reopening costs nothing. */
     panel?: Snippet;
+    /** The compact Ask window opened from the side button. */
+    mini?: Snippet;
     el?: HTMLDivElement;
   } = $props();
 
   let glassBox = $state<HTMLSpanElement>();
-  let layers: Record<ShellMode, HTMLDivElement | undefined> = $state({ pill: undefined, peek: undefined, panel: undefined });
+  let layers: Record<ShellMode, HTMLDivElement | undefined> = $state({ pill: undefined, peek: undefined, panel: undefined, mini: undefined });
   let lastSignal = $state<Exclude<Signal, null>>("busy");
 
   function target(m: ShellMode): Shape {
     const roundness = px("--roundness");
     if (m === "panel") return { w: px("--panel-w"), h: px("--panel-h"), r: px("--r-panel") * roundness };
+    if (m === "mini") return { w: miniW, h: px("--ask-mini-h"), r: px("--r-peek") * roundness };
     if (m === "peek") return { w: px("--size-peek-w"), h: layers.peek?.offsetHeight ?? 0, r: px("--r-peek") * roundness };
     const h = px("--pill-h");
     return { w: pillW, h, r: (h / 2) * roundness };
@@ -164,6 +171,7 @@
   $effect(() => {
     const m = mode;
     void pillW;
+    void miniW;
     void sizeKey;
     if (!el) return;
     tick().then(() => {
@@ -175,16 +183,16 @@
       if (!spring) {
         spring = new ShapeSpring(to, paint, publish);
         spring.jump(to);
-        for (const k of ["pill", "peek", "panel"] as ShellMode[]) if (layers[k]) gsap.set(layers[k]!, { autoAlpha: k === m ? 1 : 0 });
+        for (const k of ["pill", "peek", "panel", "mini"] as ShellMode[]) if (layers[k]) gsap.set(layers[k]!, { autoAlpha: k === m ? 1 : 0 });
         return;
       }
       // Any layer that is neither leaving nor arriving stays hidden. Its
       // pending fades are cancelled too: a quick open-then-close must not let
       // a delayed fade-in bring the panel back over the pill.
-      for (const k of ["pill", "peek", "panel"] as ShellMode[]) {
+      for (const k of ["pill", "peek", "panel", "mini"] as ShellMode[]) {
         if (layers[k] && k !== prev && k !== m) gsap.set(layers[k]!, { autoAlpha: 0, y: 0, overwrite: true });
       }
-      const name = m === "panel" ? "expand" : m === "peek" ? "peek" : prev === "pill" ? "slow" : "collapse";
+      const name = m === "panel" || m === "mini" ? "expand" : m === "peek" ? "peek" : prev === "pill" ? "slow" : "collapse";
       const d = dur(name);
       const move = m !== "pill" ? "expand" : prev !== "pill" ? "collapse" : to.w >= spring.target.w ? "grow" : "shrink";
       moveTo(to, stiffness(move), m !== "pill");
@@ -270,6 +278,12 @@
     </div>
   {/if}
 
+  {#if mini}
+    <div class="layer mini-layer" style="--w: {miniW}px" bind:this={layers.mini} inert={mode !== "mini"}>
+      {@render mini()}
+    </div>
+  {/if}
+
   {#if progress !== null && mode === "pill"}
     <span class="progress" aria-hidden="true"><span style="transform: scaleX({Math.min(1, Math.max(0, progress))})"></span></span>
   {/if}
@@ -303,7 +317,8 @@
     transition: --sig calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
   }
   .shell.text { --shell-alpha: var(--pill-alpha); }
-  .shell.panel { --shell-alpha: var(--panel-alpha); }
+  .shell.panel,
+  .shell.mini { --shell-alpha: var(--panel-alpha); }
   .shell.peek { --shell-alpha: 1; }
   .shell[data-signal="busy"] { --sig: var(--c-busy); }
   .shell[data-signal="done"] { --sig: var(--c-done); }
@@ -347,10 +362,12 @@
   .pill-layer > :global(*) { grid-area: 1 / 1; }
   .peek-layer { --w: var(--size-peek-w); }
   .panel-layer { --w: var(--panel-w); height: var(--panel-h); }
+  .mini-layer { height: var(--ask-mini-h); }
   /* The panel is built in the background after start-up (and peeks appear
      later too): they start hidden, and only GSAP's fade shows them. */
   .peek-layer,
-  .panel-layer {
+  .panel-layer,
+  .mini-layer {
     visibility: hidden;
     opacity: 0;
   }

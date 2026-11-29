@@ -21,7 +21,17 @@
   import Icon from "../ui/Icon.svelte";
   import Pip, { type Tone } from "../ui/Pip.svelte";
 
-  let { tone }: { tone: Tone } = $props();
+  let {
+    tone,
+    compact = false,
+    onExpand,
+  }: {
+    tone: Tone;
+    /** Shown in the compact window beside the pill: tighter, no mascot. */
+    compact?: boolean;
+    /** Compact only: open the full Ask tab. */
+    onExpand?: () => void;
+  } = $props();
 
   let view = $state<AskView | null>(null);
   let messages = $state<AskMsg[]>([]);
@@ -73,6 +83,8 @@
   let log = $state<HTMLDivElement>();
   /** Keep the newest text in view unless you scrolled up to read. */
   let stick = true;
+  /** Where you had scrolled to: moving the view to another window resets it. */
+  let lastTop = 0;
 
   const busy = $derived(view?.busy ?? null);
   /** Header chip: who answers, and with which model. */
@@ -126,7 +138,14 @@
       tick().then(() => input?.focus());
     });
     const un4 = onAskPictureError((msg) => (error = msg));
+    // The log changes size when the view moves between the full tab and the
+    // compact window (and while that window opens): keep the newest text in view.
+    const resized = new ResizeObserver(() => {
+      if (log && stick) log.scrollTop = log.scrollHeight;
+    });
+    if (log) resized.observe(log);
     return () => {
+      resized.disconnect();
       for (const u of [un1, un2, un3, un4]) u.then((f) => f());
     };
   });
@@ -166,6 +185,21 @@
   function scrolled() {
     if (!log) return;
     stick = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+    lastTop = log.scrollTop;
+  }
+
+  /** The view was moved between the full tab and the compact window: put the
+   *  scroll back where it was (the newest text, unless you had scrolled up). */
+  export function settle() {
+    if (!log) return;
+    grow(); // first: the box's height changes how tall the log is
+    log.scrollTop = stick ? log.scrollHeight : lastTop;
+  }
+
+  /** Get ready without taking focus (the compact window opening on hover). */
+  export function wake() {
+    refreshScreen();
+    askApi.warm().catch(() => {});
   }
 
   async function send(text = draft) {
@@ -257,7 +291,7 @@
     <GButton label="Set up Ask" icon="sparkle" iconSize={16} variant="filled" onclick={() => settingsApi.openDashboard("ask")} />
   </div>
 {:else}
-  <div class="ask">
+  <div class="ask" class:compact>
     <div class="head">
       <span class="label strong">Ask</span>
       {#if view}
@@ -281,7 +315,10 @@
       {/if}
       <span class="spacer"></span>
       {#if messages.length}
-        <GButton label="New chat" icon="plus" iconSize={16} onclick={() => askApi.clear()} />
+        <GButton label={compact ? "" : "New chat"} ariaLabel="New chat" title="New chat" icon="plus" iconSize={16} onclick={() => askApi.clear()} />
+      {/if}
+      {#if compact && onExpand}
+        <GButton icon="max" iconSize={16} ariaLabel="Open the full Ask tab" title="Open the full Ask tab" onclick={onExpand} />
       {/if}
     </div>
 
@@ -289,7 +326,7 @@
     <div class="log" bind:this={log} onscroll={scrolled} onclick={logClick} data-lenis-prevent aria-live="polite">
       {#if !messages.length}
         <div class="pane-empty">
-          <Pip mood="idle" {tone} size={40} />
+          {#if !compact}<Pip mood="idle" {tone} size={40} />{/if}
           <span>Ask anything. Enter sends, Shift+Enter adds a line.</span>
           <div class="chips">
             {#each SUGGESTIONS as s}
@@ -412,6 +449,13 @@
 
 <style>
   .ask { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-8); }
+  /* Compact window: tighter spacing; the context row scrolls sideways instead of cutting off. */
+  .ask.compact { gap: var(--sp-6); }
+  .ask.compact .head { min-height: 28px; }
+  .ask.compact .log { gap: var(--sp-8); }
+  .ask.compact .bubble { max-width: 90%; padding: var(--sp-6) var(--sp-10); }
+  .ask.compact .context { overflow-x: auto; scrollbar-width: none; }
+  .ask.compact .ctx-sub { max-width: 96px; }
   .head { display: flex; align-items: center; gap: var(--sp-8); min-height: 32px; }
   .spacer { flex: 1; }
   .who { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-pill); background: var(--c-surface-card); }
