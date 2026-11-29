@@ -74,16 +74,33 @@ export function atRest(seg: ShapeSegment, t: number): boolean {
  * does not overshoot). Speed away from the new target is kept in full and
  * turns around smoothly.
  */
-export function retarget(seg: ShapeSegment, to: Shape, omega: number, t: number): ShapeSegment {
+export function retarget(seg: ShapeSegment, to: Shape, omega: number, t: number, kick = 0): ShapeSegment {
   const { pos, vel } = evaluate(seg, t);
   for (const k of KEYS) {
     const gap = to[k] - pos[k];
     const limit = omega * Math.abs(gap);
     if (gap >= 0 && vel[k] > limit) vel[k] = limit;
     else if (gap < 0 && vel[k] < -limit) vel[k] = -limit;
+    // A move from rest gets a push towards its target (a share of the most the
+    // spring can absorb, so it still never overshoots). From zero speed a
+    // critically damped spring creeps for its first frames, which reads as lag.
+    const push = kick * limit;
+    if (push <= 0) continue;
+    if (gap > 0 && vel[k] < push) vel[k] = push;
+    else if (gap < 0 && vel[k] > -push) vel[k] = -push;
   }
   return { t0: t, from: pos, velocity: vel, to: { ...to }, omega };
 }
+
+/** Share of the spring's no-overshoot speed a move from rest starts with (0..1). */
+export const START_KICK = 0.5;
+/**
+ * A move from rest is dated this much earlier (ms). The shape stands still
+ * until then, so nothing jumps; but the first frame drawn after the request
+ * (whose timestamp can be from just before it) already shows the move under
+ * way instead of standing still for a frame.
+ */
+export const START_LEAD_MS = 12;
 
 export interface SpringFrame {
   pos: Shape;
@@ -133,7 +150,11 @@ export class ShapeSpring {
   to(to: Shape, omegaPerSecond: number) {
     const t = clock();
     if (this.running) this.retargets++;
-    this.segment = retarget(this.segment, to, omegaPerSecond / 1000, t);
+    // From rest the shape is not moving, so it is in the same place a moment
+    // earlier: starting the move there is seamless (see START_LEAD_MS).
+    this.segment = this.running
+      ? retarget(this.segment, to, omegaPerSecond / 1000, t)
+      : retarget(this.segment, to, omegaPerSecond / 1000, t - START_LEAD_MS, START_KICK);
     if (atRest(this.segment, t)) {
       this.jump(to);
       return;

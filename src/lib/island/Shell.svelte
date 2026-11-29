@@ -100,7 +100,6 @@
     if (f.rest) fitGlass(f.pos.w, f.pos.h, r);
     metrics.onFrame(f, spring?.retargets ?? 0);
   }
-  let startFrame = 0;
   onMount(() => {
     startClock();
     // The island's place in its window can change without its size changing
@@ -109,7 +108,6 @@
     window.addEventListener("resize", moved);
     return () => {
       window.removeEventListener("resize", moved);
-      cancelAnimationFrame(startFrame);
       spring?.stop();
     };
   });
@@ -128,15 +126,13 @@
   }
 
   /**
-   * Move the shape. `large` = a peek or the panel: growing the glass to a size
-   * that big makes glisse redraw its rim, which can take longer than a frame
-   * (measured: 14 ms for a peek, 69 ms for a first panel). That cost is paid
-   * BEFORE the shape starts moving (the spring starts two frames later), so it
-   * shows as a start a few milliseconds late, never as a hitch mid-move.
+   * Move the shape. `large` = a peek or the panel. The move starts at once:
+   * the glass layer no longer draws a lit rim, so growing it costs a plain
+   * repaint (it used to be a rim redraw of up to 69 ms, and the spring waited
+   * 3-5 frames for that, which showed as the island freezing before opening).
    */
   function moveTo(to: Shape, omega: number, large = false) {
     if (!spring) return;
-    cancelAnimationFrame(startFrame);
     if (reduced()) {
       // Reduce motion: the shape is simply there; the content cross-fades.
       spring.jump(to);
@@ -148,23 +144,15 @@
     // rim is redrawn mid-move; the exact fit happens once the shape is at rest.
     const w = Math.max(at.w, to.w, large ? 0 : px("--status-w"));
     const h = Math.max(at.h, to.h);
-    const glassGrows = w > glassSize.w + 0.5 || h > glassSize.h + 0.5;
     fitGlass(w, h, to.r);
-    if (large && glassGrows && !spring.running) {
-      // Start once frames are arriving on time again (at least two frames, at
-      // most four): the redraw spreads over a frame or three.
-      let last = 0;
-      let seen = 0;
-      const wait = (stamp: number) => {
-        const late = last ? stamp - last > metrics.budgetMs * 1.5 : true;
-        last = stamp;
-        if (++seen >= 5 || (seen >= 3 && !late)) spring?.to(to, omega);
-        else startFrame = requestAnimationFrame(wait);
-      };
-      startFrame = requestAnimationFrame(wait);
-    } else {
-      spring.to(to, omega);
-    }
+    spring.to(to, omega);
+  }
+
+  /** The dev overlay sits under the island. Set on the overlay itself, never
+   *  on :root, where a changed custom property restyles the whole page
+   *  (measured 5-8 ms at the start of every move). */
+  function showHeight(h: number) {
+    document.querySelector<HTMLElement>(".dev")?.style.setProperty("--island-h", `${h}px`);
   }
 
   let shown: ShellMode = "pill";
@@ -179,7 +167,7 @@
       const to = target(m);
       const prev = shown;
       shown = m;
-      document.documentElement.style.setProperty("--island-h", `${to.h}px`);
+      showHeight(to.h);
       if (!spring) {
         spring = new ShapeSpring(to, paint, publish);
         spring.jump(to);
@@ -205,7 +193,8 @@
           gsap.fromTo(
             inn,
             { autoAlpha: 0, y: reduced() || m === "pill" ? 0 : -6 },
-            { autoAlpha: 1, y: 0, duration: dur("slow"), delay: m === "pill" ? d * 0.5 : d * 0.3, ease: ease(), overwrite: true },
+            // Moves now start at speed, so the new content can follow sooner.
+            { autoAlpha: 1, y: 0, duration: dur("slow"), delay: m === "pill" ? d * 0.3 : d * 0.15, ease: ease(), overwrite: true },
           );
         }
       }
@@ -227,9 +216,37 @@
         const t = target("pill");
         fitGlass(Math.max(t.w, px("--status-w")), t.h, t.r);
         setTimeout(() => quiet() && fitGlass(t.w, t.h, t.r), 250);
+        // The pill is often moving (Claude's status text changes): wait for a still moment.
+        let tries = 0;
+        const warmWhenQuiet = () => (quiet() ? warmPanel() : ++tries < 60 && setTimeout(warmWhenQuiet, 500));
+        setTimeout(warmWhenQuiet, 500);
       }, 250);
     });
   });
+
+  /**
+   * Draw the panel once, invisibly, so the first real open doesn't pay for it.
+   * Hidden and clipped inside the pill, its tab (content-visibility: auto) is
+   * never styled, laid out, painted or rastered, so all of that used to land
+   * on the first open: about 45 ms on the page and a 54 ms compositor frame
+   * (measured 2026-11-30). For three frames the clip is lifted and the panel
+   * shows at 0.4 % opacity (invisible, and inert, so nothing can be clicked).
+   */
+  function warmPanel() {
+    const layer = layers.panel;
+    if (!layer || !el || reduced()) return;
+    const shell = el;
+    shell.classList.add("warming");
+    gsap.set(layer, { autoAlpha: 0.004 });
+    let frames = 0;
+    const next = () => {
+      if (++frames < 3 && shown === "pill") return void requestAnimationFrame(next);
+      shell.classList.remove("warming");
+      // An open that began meanwhile owns the layer's fade: leave it alone.
+      if (shown !== "panel") gsap.set(layer, { autoAlpha: 0, overwrite: true });
+    };
+    requestAnimationFrame(next);
+  }
 
   // Peeks grow with their content (e.g. the typed-reply field opening).
   $effect(() => {
@@ -239,7 +256,7 @@
       if (mode !== "peek" || !el || !layer || shown !== "peek") return;
       const to = target("peek");
       if (spring && Math.abs(to.h - spring.target.h) < 0.5) return;
-      document.documentElement.style.setProperty("--island-h", `${to.h}px`);
+      showHeight(to.h);
       moveTo(to, stiffness("grow"), true);
     });
     observer.observe(layer);
@@ -302,7 +319,6 @@
   }
   .shell {
     --glow: 0;
-    --shell-alpha: var(--hull-alpha);
     position: relative;
     overflow: hidden;
     box-sizing: border-box;
@@ -316,10 +332,16 @@
       0 16px 40px var(--c-drop);
     transition: --sig calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
   }
-  .shell.text { --shell-alpha: var(--pill-alpha); }
-  .shell.panel,
-  .shell.mini { --shell-alpha: var(--panel-alpha); }
-  .shell.peek { --shell-alpha: 1; }
+  /* Warm-up only (warmPanel): let the invisible panel draw outside the pill. */
+  .shell.warming { overflow: visible; }
+  /* The hull's opacity per mode, set on the glass element itself: as a custom
+     property on .shell it was inherited by every element inside, so each mode
+     change restyled the whole panel (~10 ms per open, measured 2026-11-30). */
+  .shell :global(.shell-glass.lg-glass) { --shell-alpha: var(--hull-alpha); }
+  .shell.text :global(.shell-glass.lg-glass) { --shell-alpha: var(--pill-alpha); }
+  .shell.panel :global(.shell-glass.lg-glass),
+  .shell.mini :global(.shell-glass.lg-glass) { --shell-alpha: var(--panel-alpha); }
+  .shell.peek :global(.shell-glass.lg-glass) { --shell-alpha: 1; }
   .shell[data-signal="busy"] { --sig: var(--c-busy); }
   .shell[data-signal="done"] { --sig: var(--c-done); }
   .shell[data-signal="error"] { --sig: var(--c-error); }

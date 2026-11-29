@@ -108,3 +108,40 @@ test("width, height and radius move in step", () => {
     close((p.r - 20) / 12, fw, 1e-9, `radius fraction at ${t}`);
   }
 });
+
+test("a move from rest with a start push never overshoots or turns back", () => {
+  for (const kick of [0.5, 1]) {
+    for (const [from, to] of [[72, 384], [384, 72], [160, 172], [720, 72], [514, 720]]) {
+      for (const omega of [0.018, 0.028, 0.034]) {
+        const seg = retarget(still(shape(from), 0), shape(to), omega, 0, kick);
+        const [lo, hi] = [Math.min(from, to), Math.max(from, to)];
+        let prev = from;
+        for (let t = 0; t <= 1500; t += 1) {
+          const w = evaluate(seg, t).pos.w;
+          assert.ok(w >= lo - 1e-9 && w <= hi + 1e-9, `kick ${kick} ${from}->${to} left its range at ${t} ms: ${w}`);
+          assert.ok(to > from ? w >= prev - 1e-9 : w <= prev + 1e-9, `kick ${kick} ${from}->${to} went backwards at ${t} ms`);
+          prev = w;
+        }
+        close(evaluate(seg, 1500).pos.w, to, 0.05, "settles on target");
+      }
+    }
+  }
+});
+
+test("the start push makes the first frame move visibly, and starts with no jump", () => {
+  const plain = retarget(still(shape(514), 0), shape(720), 0.028, 0);
+  const pushed = retarget(still(shape(514), 0), shape(720), 0.028, 0, 0.5);
+  close(evaluate(pushed, 0).pos.w, 514, 1e-9, "no jump at the start");
+  const frame = 16.67;
+  const p = (seg: typeof plain) => (evaluate(seg, frame).pos.w - 514) / (720 - 514);
+  assert.ok(p(plain) < 0.1, `plain first frame ${p(plain)}`);
+  assert.ok(p(pushed) > 0.2, `pushed first frame ${p(pushed)}`);
+});
+
+test("a push only ever adds speed towards the target", () => {
+  // Already faster than the push: kept as it was.
+  const moving = retarget(still(shape(72), 0), shape(720), 0.03, 0, 1);
+  const at = evaluate(moving, 5);
+  const again = retarget(moving, shape(720), 0.03, 5, 0.5);
+  close(evaluate(again, 5).vel.w, at.vel.w, 1e-9, "velocity kept");
+});
