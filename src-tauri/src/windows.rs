@@ -89,6 +89,10 @@ pub fn toggle_island(app: &AppHandle) {
     crate::system::forget_fullscreen_hide();
     if let Some(win) = app.get_webview_window(ISLAND) {
         let visible = win.is_visible().unwrap_or(true);
+        if !visible {
+            // Showing it yourself ends a "hide for a while".
+            crate::snooze::clear(app);
+        }
         let _ = if visible { win.hide() } else { win.show() };
     }
     // The blur under the island follows at once, not on its next check.
@@ -97,6 +101,9 @@ pub fn toggle_island(app: &AppHandle) {
 
 pub fn set_island_visible(app: &AppHandle, visible: bool) {
     crate::system::forget_fullscreen_hide();
+    if visible {
+        crate::snooze::clear(app);
+    }
     if let Some(win) = app.get_webview_window(ISLAND) {
         let _ = if visible { win.show() } else { win.hide() };
     }

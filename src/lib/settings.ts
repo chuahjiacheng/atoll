@@ -190,6 +190,8 @@ export interface Settings {
   };
   focus: FocusSettings;
   calendar: CalendarSettings;
+  /** Hide for a while (src-tauri/src/snooze.rs). */
+  hide: { length: HideLength; silence: boolean; wakeForClaude: boolean };
   // ---- ask-assistant: begin ----
   /** Ask, the AI assistant tab (the API key lives in Windows Credential Manager). */
   ask: {
@@ -250,6 +252,30 @@ export interface MonitorInfo {
 
 /** Deep-partial patch sent to update_settings. */
 export type Patch = { [K in keyof Settings]?: Partial<Settings[K]> | any };
+
+/** "15" | "30" | "60" | "120" minutes, until I switch apps, until I bring it back. */
+export type HideLength = "15" | "30" | "60" | "120" | "app" | "manual";
+
+/** The island is hidden for a while (snooze.rs SnoozeView). */
+export interface SnoozeView {
+  active: boolean;
+  kind: "" | "time" | "manual" | "app";
+  untilMs: number | null;
+  app: string | null;
+  since: number;
+  silenced: number;
+  label: string;
+}
+
+export const snoozeApi = {
+  status: () => invoke<SnoozeView>("snooze_status"),
+  /** A HideLength, or "default" for the length set in Settings. */
+  hide: (choice: HideLength | "default") => invoke<void>("snooze_hide", { choice }),
+  wake: () => invoke<void>("snooze_wake"),
+};
+
+export const onSnooze = (cb: (v: SnoozeView) => void): Promise<UnlistenFn> =>
+  listen<SnoozeView>("snooze", (e) => cb(e.payload));
 
 export const settingsApi = {
   get: () => invoke<Settings>("get_settings"),

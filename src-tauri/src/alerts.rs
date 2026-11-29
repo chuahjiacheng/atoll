@@ -75,6 +75,11 @@ fn event_of(s: &crate::settings::Settings, kind: Kind) -> crate::settings::Event
 pub fn fire(app: &AppHandle, alert: Alert, test: bool) {
     let s = app.state::<AppState>().settings.lock().unwrap().clone();
     let event = event_of(&s, alert.kind);
+    // Island hidden for a while: Claude needing you can bring it back early
+    // (even with alerts off, since this is about the island, not the sound).
+    if !test && alert.kind == Kind::Attention && s.hide.wake_for_claude {
+        crate::snooze::wake(app);
+    }
     if !test {
         let wanted = s.modules.alerts && (alert.kind != Kind::ChatReply || s.modules.chat_watcher);
         if !wanted {
@@ -101,9 +106,12 @@ pub fn fire(app: &AppHandle, alert: Alert, test: bool) {
         crate::focus::Decision::Quiet => true,
         crate::focus::Decision::Deliver => false,
     };
+    // Island hidden for a while: Settings → General decides (silence, or come back for Claude).
+    let hushed = !test && crate::snooze::on_alert(app, alert.kind);
+    let quiet = quiet || hushed;
 
     println!("[atoll] alert {:?}: {} - {}", alert.kind, alert.title, alert.body);
-    if s.alerts.flash {
+    if s.alerts.flash && !hushed {
         let _ = app.emit_to(ISLAND, "alert", &alert);
     }
     let silent_done = alert.kind == Kind::Done && !s.claude.sound_on_done;

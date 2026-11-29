@@ -129,6 +129,8 @@ pub fn on_shortcut(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         Some(Action::Module(m)) if m == "dismissMessage" => {
             let _ = app.emit_to(crate::windows::ISLAND, "dismiss-message", ());
         }
+        // Hide the island for a while, or bring it back.
+        Some(Action::Module(m)) if m == "hideFor" => crate::snooze::toggle(app),
         // Start, pause or resume the focus timer.
         Some(Action::Module(m)) if m == "focus" => crate::focus::toggle(app),
         // ---- search-clipboard: begin ----

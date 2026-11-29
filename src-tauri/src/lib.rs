@@ -28,6 +28,7 @@
 //! - `liquid`      refracting liquid glass under the island (screen capture + shader)
 
 mod alerts;
+mod snooze;
 mod ask; // ask-assistant
 mod ask_setup; // ask-assistant: one-click Ollama, models and keys
 mod backdrop;
@@ -1211,19 +1212,35 @@ fn save_if_dirty(app: &AppHandle) {
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let toggle = MenuItem::with_id(app, "toggle", "Show or hide the island", true, None::<&str>)?;
+    // Hide for a while: a submenu of lengths, and a way back (snooze.rs keeps its text current).
+    let hide_items = [
+        ("hide:15", "15 minutes"),
+        ("hide:30", "30 minutes"),
+        ("hide:60", "1 hour"),
+        ("hide:120", "2 hours"),
+        ("hide:app", "Until I switch apps"),
+        ("hide:manual", "Until I bring it back"),
+    ]
+    .iter()
+    .map(|(id, label)| MenuItem::with_id(app, *id, *label, true, None::<&str>))
+    .collect::<tauri::Result<Vec<_>>>()?;
+    let hide_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = hide_items.iter().map(|i| i as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
+    let hide_for = tauri::menu::Submenu::with_id_and_items(app, "hide_for", "Hide the island for", true, &hide_refs)?;
+    let wake = MenuItem::with_id(app, "wake", "Bring the island back", false, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     // Text and enabled state follow the timer (focus::update_tray).
     let focus_item = MenuItem::with_id(app, "focus", "Start focus", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Atoll", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &settings, &focus_item, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &hide_for, &wake, &settings, &focus_item, &sep, &quit])?;
     // DEV ONLY: lets the island into screenshots (liquid glass freezes meanwhile).
     // Debug builds only, so release never has it. Remove when the project is done.
     if cfg!(debug_assertions) {
         let shots = tauri::menu::CheckMenuItem::with_id(app, "dev_screenshots", "Allow screenshots (dev)", true, false, None::<&str>)?;
-        menu.insert(&shots, 3)?;
+        menu.insert(&shots, 5)?;
     }
     focus::set_tray_item(app.handle(), focus_item);
+    snooze::set_tray_item(wake);
 
     let mut tray = TrayIconBuilder::with_id(system::TRAY_ID)
         .tooltip("Atoll")
@@ -1235,6 +1252,8 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             "settings" => windows::open_dashboard(app),
             "focus" => focus::toggle(app),
             "dev_screenshots" => backdrop::toggle_screenshots(),
+            "wake" => snooze::wake(app),
+            id if id.starts_with("hide:") => snooze::hide(app, &id[5..]),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -1322,6 +1341,9 @@ pub fn run() {
             dashboard_take_page,
             get_island_visible,
             set_island_visible,
+            snooze::snooze_status,
+            snooze::snooze_hide,
+            snooze::snooze_wake,
             autostart_enabled,
             app_info,
             test_alert,
@@ -1483,7 +1505,11 @@ pub fn run() {
 
             let island = app.get_webview_window(ISLAND).expect("island window is defined in tauri.conf.json");
             island.set_ignore_cursor_events(true)?;
-            island.show()?;
+            // A "hide for a while" from before a restart keeps it hidden.
+            if !snooze::restore() {
+                island.show()?;
+            }
+            snooze::start(handle.clone());
             start_click_through(handle.clone());
             dnd::install(&handle);
             backdrop::start(handle.clone());

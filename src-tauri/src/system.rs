@@ -112,9 +112,10 @@ fn badged(base: &Image<'_>, rgb: [u8; 3]) -> Image<'static> {
 pub fn update_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
     let show = app.state::<AppState>().settings.lock().unwrap().general.show_tray;
-    let hidden = HIDDEN_FOR_FULLSCREEN.load(Ordering::Relaxed);
+    let snoozed = crate::snooze::tray_label();
+    let hidden = HIDDEN_FOR_FULLSCREEN.load(Ordering::Relaxed) || snoozed.is_some();
     let status = if hidden { agent_status(app) } else { None };
-    let key = format!("{show}|{:?}", status);
+    let key = format!("{show}|{:?}|{:?}", status, snoozed);
     {
         let mut last = TRAY_STATE.lock().unwrap();
         if *last == key {
@@ -123,10 +124,12 @@ pub fn update_tray(app: &AppHandle) {
         *last = key;
     }
     let _ = tray.set_visible(show);
-    let tip = match &status {
-        Some((word, _)) => format!("Atoll (hidden during a fullscreen app) · {word}"),
-        None if hidden => "Atoll (hidden during a fullscreen app)".to_string(),
-        None => "Atoll".to_string(),
+    let tip = match (&status, &snoozed) {
+        (Some((word, _)), Some(why)) => format!("Atoll ({why}) · {word}"),
+        (None, Some(why)) => format!("Atoll ({why})"),
+        (Some((word, _)), None) => format!("Atoll (hidden during a fullscreen app) · {word}"),
+        (None, None) if hidden => "Atoll (hidden during a fullscreen app)".to_string(),
+        (None, None) => "Atoll".to_string(),
     };
     let _ = tray.set_tooltip(Some(tip.chars().take(120).collect::<String>()));
     if let Some(base) = app.default_window_icon() {
@@ -229,6 +232,24 @@ fn show_quietly(win: &tauri::WebviewWindow) {
             SetForegroundWindow(before as _);
         }
     });
+}
+
+/// Bring the island back after a "hide for a while", unless a fullscreen app
+/// is in front and that setting is on: then the fullscreen watch takes over
+/// and shows it once that app is gone (no flash over the film).
+pub fn show_unless_fullscreen(app: &AppHandle) {
+    let Some(win) = app.get_webview_window(ISLAND) else { return };
+    let enabled = app.state::<AppState>().settings.lock().unwrap().general.hide_fullscreen;
+    if enabled {
+        if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
+            if front((pos.x + size.width as i32 / 2, pos.y + 20)) == Front::App {
+                HIDDEN_FOR_FULLSCREEN.store(true, Ordering::Relaxed);
+                update_tray(app);
+                return;
+            }
+        }
+    }
+    show_quietly(&win);
 }
 
 /// Every 750 ms: hide the island when a fullscreen app comes to the front on

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { settingsApi, type MonitorInfo, type Settings } from "../../lib/settings";
+  import { onSnooze, settingsApi, snoozeApi, type MonitorInfo, type Settings, type SnoozeView } from "../../lib/settings";
+  import SegRow from "../ui/SegRow.svelte";
+  import GButton from "../../lib/glass/GButton.svelte";
   import { change } from "../store.svelte";
   import Section from "../ui/Section.svelte";
   import Row from "../ui/Row.svelte";
@@ -13,9 +15,51 @@
 
   let monitors = $state<MonitorInfo[]>([]);
   let exe = $state("");
-  onMount(async () => {
-    monitors = await settingsApi.monitors();
-    exe = (await settingsApi.appInfo()).exe;
+  let snooze = $state<SnoozeView | null>(null);
+  let now = $state(Date.now());
+  onMount(() => {
+    (async () => {
+      monitors = await settingsApi.monitors();
+      exe = (await settingsApi.appInfo()).exe;
+    })();
+    snoozeApi.status().then((v) => (snooze = v));
+    const off = onSnooze((v) => (snooze = v));
+    const tick = setInterval(() => (now = Date.now()), 15_000);
+    return () => {
+      off.then((f) => f());
+      clearInterval(tick);
+    };
+  });
+
+  const HIDE_LENGTHS = [
+    { id: "15", label: "15 min" },
+    { id: "30", label: "30 min" },
+    { id: "60", label: "1 h" },
+    { id: "120", label: "2 h" },
+    { id: "app", label: "App" },
+    { id: "manual", label: "Manual" },
+  ];
+  const lengthHelp: Record<string, string> = {
+    "15": "Comes back by itself after 15 minutes.",
+    "30": "Comes back by itself after 30 minutes.",
+    "60": "Comes back by itself after an hour.",
+    "120": "Comes back by itself after two hours.",
+    app: "Stays away while the app you are in stays in front: a film in a window, a slideshow. Switch apps and it comes back.",
+    manual: "Stays away until you press the shortcut again or pick Bring the island back in the tray.",
+  };
+  const hideKey = $derived(s.hotkeys.modules.hideFor ? pretty(s.hotkeys.modules.hideFor) : "");
+  const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const snoozeLine = $derived.by(() => {
+    if (!snooze?.active) return "";
+    void now;
+    const when =
+      snooze.kind === "time" && snooze.untilMs
+        ? `Back at ${clock(snooze.untilMs)}`
+        : snooze.kind === "app"
+          ? `Back when you leave ${snooze.app ?? "that app"}`
+          : "Back when you bring it back";
+    const held = snooze.silenced ? ` · ${snooze.silenced} alert${snooze.silenced === 1 ? "" : "s"} silenced so far` : "";
+    return when + held;
   });
 
   const a = $derived(s.appearance);
@@ -47,6 +91,46 @@
     help={settingsKey ? `When off, open settings with ${settingsKey}.` : "When off, set an Open settings hotkey first, or you can't get back here."}
     checked={s.general.showTray}
     onchange={(v) => change("general.showTray", v)}
+  />
+</Section>
+
+<Section
+  title="Hide for a while"
+  desc={hideKey
+    ? `For a film, a presentation or work that needs quiet. Press ${hideKey} to hide the island, and again to bring it back. The tray menu has every length.`
+    : "For a film, a presentation or work that needs quiet. The tray menu has every length; set a shortcut under Hotkeys."}
+>
+  <Row
+    icon={snooze?.active ? "clock" : "min"}
+    label={snooze?.active ? "The island is hidden" : "Hide it now"}
+    help={snooze?.active ? snoozeLine : lengthHelp[s.hide.length]}
+  >
+    {#if snooze?.active}
+      <GButton label="Bring it back" variant="filled" onclick={() => snoozeApi.wake()} />
+    {:else}
+      <GButton label="Hide" onclick={() => snoozeApi.hide("default")} />
+    {/if}
+  </Row>
+  <SegRow
+    label="How long"
+    items={HIDE_LENGTHS}
+    value={s.hide.length}
+    onchange={(v) => change("hide.length", v)}
+  />
+  <SwitchRow
+    label="Silence alerts while hidden"
+    help="No sounds or Windows notifications. The tray icon still shows a status dot."
+    checked={s.hide.silence}
+    onchange={(v) => change("hide.silence", v)}
+  />
+  <SwitchRow
+    label="Come back when Claude needs you"
+    help="A permission request or a question brings the island back early."
+    checked={s.hide.wakeForClaude}
+    onchange={(v) => change("hide.wakeForClaude", v)}
+    note={!s.general.showTray ? "The tray icon is off, so nothing shows Claude's status while the island is hidden." : ""}
+    noteIcon="alert"
+    noteTone="ink"
   />
 </Section>
 

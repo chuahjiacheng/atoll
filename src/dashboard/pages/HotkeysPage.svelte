@@ -19,6 +19,7 @@
     { key: "module:allowPermission", label: "Allow a permission request", def: "Ctrl+Alt+KeyY" },
     { key: "module:denyPermission", label: "Deny a permission request", def: "Ctrl+Alt+KeyX" },
     { key: "module:dismissMessage", label: "Clear the island's message", def: "Ctrl+Alt+KeyD" },
+    { key: "module:hideFor", label: "Hide the island for a while (again brings it back)", def: "Ctrl+Alt+KeyH" },
     { key: "module:focus", label: "Start or pause the focus timer", def: "Ctrl+Alt+KeyF" },
     { key: "module:palette", label: "Search everything", def: "Ctrl+Alt+KeyK" }, // search-clipboard
     { key: "module:ask", label: "Open Ask", def: "Ctrl+Alt+KeyA" }, // ask-assistant

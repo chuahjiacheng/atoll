@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const CURRENT_VERSION: u32 = 5;
+pub const CURRENT_VERSION: u32 = 6;
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
@@ -30,6 +30,8 @@ pub struct Settings {
     pub claude: Claude,
     pub focus: Focus,
     pub calendar: Calendar,
+    /// Hide for a while (snooze.rs).
+    pub hide: HideSettings,
     /// Tab order in the expanded island (module keys). Home is always first.
     pub module_order: Vec<String>,
     // ---- search-clipboard: begin ----
@@ -104,6 +106,25 @@ pub struct SearchSettings {
 
 /// Focus timer (module switch: `modules.focus`). The timer itself runs in
 /// `focus.rs`; the sound at the end of a session is `alerts.timer`.
+/// Hide for a while (src-tauri/src/snooze.rs).
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HideSettings {
+    /// What the hotkey does: "15" | "30" | "60" | "120" minutes,
+    /// "app" (until I switch apps) | "manual" (until I bring it back).
+    pub length: String,
+    /// No alert sounds or Windows notifications while hidden.
+    pub silence: bool,
+    /// Come back early when Claude needs you (a permission or a question).
+    pub wake_for_claude: bool,
+}
+
+impl Default for HideSettings {
+    fn default() -> Self {
+        HideSettings { length: crate::snooze::DEFAULT_CHOICE.into(), silence: true, wake_for_claude: false }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Focus {
@@ -626,6 +647,7 @@ impl Default for Settings {
             claude: Claude::default(),
             focus: Focus::default(),
             calendar: Calendar::default(),
+            hide: HideSettings::default(),
             module_order: default_module_order(),
         }
     }
@@ -712,6 +734,8 @@ fn default_module_hotkeys() -> BTreeMap<String, String> {
         ("denyPermission", "Ctrl+Alt+KeyX"),
         // Clear whatever message the island is showing.
         ("dismissMessage", "Ctrl+Alt+KeyD"),
+        // Hide the island for a while (press again to bring it back).
+        ("hideFor", "Ctrl+Alt+KeyH"),
     ]
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -838,6 +862,7 @@ impl Settings {
         self.ask.ollama_model = crate::ask::clean_model_id(&self.ask.ollama_model);
         // ---- ask-assistant: end ----
         self.calendar.pill_minutes = self.calendar.pill_minutes.min(60);
+        self.hide.length = crate::snooze::clean_choice(&self.hide.length);
         self.calendar.shown.retain(|k, _| !k.is_empty() && k.len() <= 300);
         self.version = CURRENT_VERSION;
     }
@@ -911,10 +936,22 @@ pub fn load() -> Settings {
             s.hotkeys.modules.entry("dismissMessage".into()).or_insert_with(|| "Ctrl+Alt+KeyD".into());
         }
     }
+    if s.version < 6 {
+        seed_hide_hotkey(&mut s);
+    }
     crate::search::seed_settings(&mut s); // search-clipboard
     crate::ask::seed_settings(&mut s); // ask-assistant
     s.sanitize();
     s
+}
+
+/// v6 adds the Hide for a while hotkey, unless that combination is already yours.
+fn seed_hide_hotkey(s: &mut Settings) {
+    let hk = crate::snooze::DEFAULT_HOTKEY;
+    let taken = s.hotkeys.modules.values().chain([&s.hotkeys.toggle_island, &s.hotkeys.expand_island, &s.hotkeys.open_settings]).any(|v| v.eq_ignore_ascii_case(hk));
+    if !taken {
+        s.hotkeys.modules.entry("hideFor".into()).or_insert_with(|| hk.into());
+    }
 }
 
 /// Version 1 had a free background colour and transparency; version 2 uses
@@ -973,6 +1010,35 @@ pub fn save(s: &Settings) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn v6_seeds_the_hide_hotkey_unless_taken() {
+        let mut s = Settings::default();
+        s.hotkeys.modules.remove("hideFor");
+        seed_hide_hotkey(&mut s);
+        assert_eq!(s.hotkeys.modules.get("hideFor").map(String::as_str), Some("Ctrl+Alt+KeyH"));
+
+        let mut s = Settings::default();
+        s.hotkeys.modules.remove("hideFor");
+        s.hotkeys.modules.insert("note".into(), "Ctrl+Alt+KeyH".into());
+        seed_hide_hotkey(&mut s);
+        assert!(!s.hotkeys.modules.contains_key("hideFor"), "kept the user's own Ctrl+Alt+H");
+
+        // A cleared hotkey stays cleared.
+        let mut s = Settings::default();
+        s.hotkeys.modules.insert("hideFor".into(), String::new());
+        seed_hide_hotkey(&mut s);
+        assert_eq!(s.hotkeys.modules.get("hideFor").map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn bad_hide_length_is_cleaned() {
+        let mut s = Settings::default();
+        s.hide.length = "forever!".into();
+        s.sanitize();
+        assert_eq!(s.hide.length, "30");
+        assert!(s.hide.silence && !s.hide.wake_for_claude);
+    }
 
     #[test]
     fn partial_patch_merges_and_clamps() {
