@@ -298,7 +298,8 @@
       0 0 0 calc(var(--glow-gap) * var(--glow)) rgba(var(--c-hull-rgb), var(--glow)),
       0 0 calc(var(--glow-blur) * var(--glow)) calc(var(--glow-size) * var(--glow))
         color-mix(in srgb, var(--sig) calc(var(--glow-strength) * var(--glow)), transparent),
-      var(--shadow-shell);
+      /* drop shadow only: no inset highlight or hairline on the edge */
+      0 16px 40px var(--c-drop);
     transition: --sig calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
   }
   .shell.text { --shell-alpha: var(--pill-alpha); }

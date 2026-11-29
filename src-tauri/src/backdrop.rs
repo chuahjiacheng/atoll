@@ -120,7 +120,7 @@ const SYSTEM_TTL: Duration = Duration::from_secs(2);
 /// Tint over the blur: the hull colour at this alpha (the island page draws
 /// its own hull on top at the user's opacity).
 const TINT_ALPHA: u32 = 0x30;
-const DARK_HULL: u32 = 0x10_10_15;
+const DARK_HULL: u32 = 0x00_00_00;
 const LIGHT_HULL: u32 = 0xFC_FC_FD;
 
 /// The island page's shape (CSS px in the island window), sent on every change.

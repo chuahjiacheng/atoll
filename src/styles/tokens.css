@@ -294,8 +294,8 @@
   --c-busy: var(--preset-busy-amber);
   --c-done: var(--preset-done-green);
   --c-error: var(--preset-error-red);
-  --c-hull: #101015;
-  --c-hull-rgb: 16, 16, 21;
+  --c-hull: #000000;
+  --c-hull-rgb: 0, 0, 0;
   --c-raised: rgba(255, 255, 255, 0.07);
   --c-track: rgba(255, 255, 255, 0.16);
   --c-hairline: rgba(255, 255, 255, 0.1);

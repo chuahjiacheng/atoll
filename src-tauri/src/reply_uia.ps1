@@ -70,11 +70,15 @@ try {
     }
     return $null
   }
-  # A sidebar entry is a button named "<title>", or "<title> <state>" while it
-  # is busy ("... Running"). Exact names first; otherwise the entry with the
+  # A sidebar entry is named "<title>", or "<title> <state>" while it is busy
+  # ("... Running"). Newer app builds expose entries as links, older ones as
+  # buttons: take either. Exact names first; otherwise the entry with the
   # shortest tail. Two entries alike = can't tell which: none.
   function SidebarEntry($title) {
-    $buttons = @($root.FindAll($TS::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button))))
+    $kinds = New-Object System.Windows.Automation.OrCondition(
+      (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Button)),
+      (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, $CT::Hyperlink)))
+    $buttons = @($root.FindAll($TS::Descendants, $kinds))
     $hits = @($buttons | Where-Object {
         $n = $_.Current.Name
         $n -and ($n -ceq $title -or ($n.StartsWith($title + ' ', [StringComparison]::Ordinal) -and $n.Length - $title.Length -le 24)) -and $_.Current.IsEnabled

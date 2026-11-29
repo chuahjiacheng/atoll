@@ -95,6 +95,8 @@
   inset: 0;
   border-radius: inherit;
   box-shadow: none;
+  /* no lit rim: the edge stays flat black */
+  background-image: none;
 }
 
 /* Performance: backdrop filters can't see the desktop through a transparent
