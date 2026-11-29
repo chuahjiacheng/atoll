@@ -264,7 +264,7 @@
     <span class="glass-host" use:react={{ component: Glass, props: { className: "shell-glass" } }}></span>
   </span>
 
-  <div class="layer pill-layer" style="--w: {pillW}px" bind:this={layers.pill} inert={mode !== "pill"}>
+  <div class="layer pill-layer" style:--w="{pillW}px" bind:this={layers.pill} inert={mode !== "pill"}>
     {@render pill()}
   </div>
   {#if peek}
@@ -279,7 +279,7 @@
   {/if}
 
   {#if mini}
-    <div class="layer mini-layer" style="--w: {miniW}px" bind:this={layers.mini} inert={mode !== "mini"}>
+    <div class="layer mini-layer" style:--w="{miniW}px" bind:this={layers.mini} inert={mode !== "mini"}>
       {@render mini()}
     </div>
   {/if}

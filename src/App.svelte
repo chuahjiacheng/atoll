@@ -305,9 +305,13 @@
     perm || asking ? "peek" : miniShown ? "mini" : expanded ? "panel" : digest || finished ? "peek" : "pill",
   );
   /** Wide enough to cover the side button's spot, so the pointer stays on it as it opens. */
-  const miniW = $derived.by(() => {
+  // Measured when the window opens and then kept: following the pill's width
+  // made the window jump about whenever Claude's status text changed.
+  let miniW = $state(440);
+  $effect(() => {
+    if (!miniOpen) return;
     void sizeKey; // the size tokens follow the island's size settings
-    return Math.max(px("--ask-mini-w"), pillW + 2 * (px("--orb-gap") + px("--pill-h")) + 16);
+    miniW = Math.max(px("--ask-mini-w"), untrack(() => pillW) + 2 * (px("--orb-gap") + px("--pill-h")) + 16);
   });
   $effect(() => {
     if (mode === "mini" || (mode === "panel" && tab === "ask")) askMounted = true;
