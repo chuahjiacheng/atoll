@@ -122,6 +122,15 @@ pub fn open_tab(app: &AppHandle, tab: &str) {
     }
 }
 
+/// The island's side button: same as the module hotkey (opens the tab, or
+/// closes the island when it is already open there), with keyboard focus.
+#[tauri::command]
+pub fn island_open_tab(app: AppHandle, tab: String) {
+    if matches!(tab.as_str(), "ask") {
+        open_tab(&app, &tab);
+    }
+}
+
 /// The page a "Connect …" button asked Settings to open on. A window that is
 /// still being built takes it when it loads; one already open gets
 /// `settings:goto` (and takes it then, so it is not used twice).

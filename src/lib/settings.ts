@@ -43,6 +43,9 @@ export interface Appearance {
   animationSpeed: number;
   reduceMotion: boolean;
   monitor: string;
+  /** The round side button beside the pill (one click opens Ask). */
+  orb: boolean;
+  orbSide: "left" | "right";
 }
 
 export interface Modules {

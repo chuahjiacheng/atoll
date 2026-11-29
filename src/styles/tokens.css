@@ -284,6 +284,10 @@
   --pip-party-edge: #e0a93a;
   --pip-glint: rgba(255, 255, 255, 0.7);
   /* ---- mascot: end ---- */
+  /* Side button (Orb.svelte): the blue Ask star (same in both themes) */
+  --orb-gap: 8px;
+  --c-orb-1: #1f6bff;
+  --c-orb-2: #6aa8ff;
 
   /* ---------- island colours (dark) ---------- */
   --c-ink: #f4f4f7;

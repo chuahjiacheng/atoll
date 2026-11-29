@@ -215,6 +215,28 @@
   />
 </Section>
 
+<Section title="Side button">
+  <SwitchRow
+    label="Show the Ask button"
+    help={s.modules.ask
+      ? "A round button beside the pill. One click opens Ask, ready to type."
+      : "A round button beside the pill that opens Ask. Turn on Ask in Modules to use it."}
+    checked={a.orb}
+    disabled={!s.modules.ask}
+    onchange={(v) => change("appearance.orb", v)}
+  />
+  <SegRow
+    label="Side"
+    items={[
+      { id: "left", label: "Left of the pill" },
+      { id: "right", label: "Right of the pill" },
+    ]}
+    value={a.orbSide}
+    disabled={!a.orb || !s.modules.ask}
+    onchange={(v) => change("appearance.orbSide", v)}
+  />
+</Section>
+
 <Section title="Colours">
   {#each [["accent", "Accent", "Highlights, progress and the selected tab."], ["busy", "Busy", "Glow, icon and word while an agent works."], ["done", "Done", "Glow, icon and word when a task finishes."], ["error", "Error", "Glow, icon and word when something fails."]] as [key, label, help] (key)}
     <ColorRow

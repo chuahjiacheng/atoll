@@ -510,6 +510,10 @@ pub struct Appearance {
     pub reduce_motion: bool,
     /// "primary" or a monitor name from the monitor list.
     pub monitor: String,
+    /// The round side button beside the pill (one click opens Ask).
+    pub orb: bool,
+    /// "left" | "right": which side of the pill it sits on.
+    pub orb_side: String,
 }
 
 /// A status or accent colour: a named preset, or a custom hex the UI has
@@ -658,6 +662,8 @@ impl Default for Appearance {
             animation_speed: 100,
             reduce_motion: false,
             monitor: "primary".into(),
+            orb: true,
+            orb_side: "left".into(),
         }
     }
 }
@@ -760,6 +766,9 @@ impl Settings {
         a.animation_speed = a.animation_speed.clamp(50, 200);
         if a.monitor.trim().is_empty() {
             a.monitor = "primary".into();
+        }
+        if !["left", "right"].contains(&a.orb_side.as_str()) {
+            a.orb_side = "left".into();
         }
         if !["peri", "mint", "peach", "lilac"].contains(&self.mascot.tone.as_str()) {
             self.mascot.tone = "peri".into();

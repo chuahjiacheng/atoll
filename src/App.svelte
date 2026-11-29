@@ -60,6 +60,7 @@
   import CalendarView from "./lib/views/CalendarView.svelte";
   import { copyPipLook, pipLook } from "./lib/pipLook.svelte"; // mascot
   import { napDelay } from "./lib/pip"; // mascot
+  import Orb from "./lib/island/Orb.svelte";
   import { calendarApi, onAgenda, onCalendarStatus, soonEvent, timed, untilText, type Agenda, type CalendarStatus } from "./lib/calendar";
 
   // ---------- data ----------
@@ -859,6 +860,14 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="stage" onclickcapture={devClick}>
   {#if settings}
+    <!-- The island and its side button: the button rides the pill's edge. -->
+    <div class="island">
+    <Orb
+      side={settings.appearance.orbSide}
+      visible={mode === "pill" && settings.appearance.orb && settings.modules.ask}
+      busy={askBusy}
+      {sizeKey}
+    />
     <Shell
       {mode}
       {pillW}
@@ -951,6 +960,7 @@
         {/key}
       {/snippet}
     </Shell>
+    </div>
     {#if devOverlay}
       <div class="dev"><DevOverlay {decision} /></div>
     {/if}
@@ -1082,6 +1092,8 @@
     box-sizing: border-box;
     position: relative;
   }
+  /* As wide as the island, so the side button can sit just past its edge. */
+  .island { position: relative; }
   /* Dev overlay: just under the island, kept inside the window when the panel is open. */
   .dev {
     position: absolute;

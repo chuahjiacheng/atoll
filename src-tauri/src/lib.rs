@@ -1108,6 +1108,8 @@ fn start_click_through(app: AppHandle) {
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
         let mut interactive: Option<bool> = None;
+        let mut hovered: Option<bool> = None;
+        let mut orb_hovered: Option<bool> = None;
         // Window position and scale only change when the island is placed;
         // re-read them once a second instead of on every poll (each read is a
         // round trip to the main thread).
@@ -1150,22 +1152,39 @@ fn start_click_through(app: AppHandle) {
             let dx = (left - cursor.x).max(cursor.x - (left + r.w * scale)).max(0.0);
             let dy = (top - cursor.y).max(cursor.y - (top + r.h * scale)).max(0.0);
             wait_ms = if dx.max(dy) > FAR_PX { 50 } else { 16 };
-            let inside = cursor.x >= left
+            // The side button beside the pill (shape.rs). It wins over the
+            // island's widened hover area, so pointing at it never opens the island.
+            let over = |x: f64, y: f64, w: f64, h: f64| {
+                let (l, t) = (pos.x as f64 + x * scale, pos.y as f64 + y * scale);
+                cursor.x >= l && cursor.x <= l + w * scale && cursor.y >= t && cursor.y <= t + h * scale
+            };
+            let can = system::can_hover(island_hwnd, (p.x, p.y));
+            let on_orb = can && shape::orb_rect(shape::now_ms()).is_some_and(|o| over(o.x, o.y, o.w, o.h));
+            let inside = !on_orb
+                && cursor.x >= left
                 && cursor.x <= left + r.w * scale
                 && cursor.y >= top
                 && cursor.y <= top + r.h * scale
                 // Hidden, or under the Snipping Tool overlay: not a hover.
-                && system::can_hover(island_hwnd, (p.x, p.y));
-            if interactive != Some(inside) {
-                if inside {
+                && can;
+            let accept = inside || on_orb;
+            if interactive != Some(accept) {
+                if accept {
                     // The app you were in is where "click to paste" pastes.
                     paste::remember_foreground();
                 }
-                let _ = win.set_ignore_cursor_events(!inside);
-                // While ignoring cursor events the page gets no mouseleave,
-                // so tell the UI about hover changes ourselves.
+                let _ = win.set_ignore_cursor_events(!accept);
+                interactive = Some(accept);
+            }
+            // While ignoring cursor events the page gets no mouseleave,
+            // so tell the UI about hover changes ourselves.
+            if hovered != Some(inside) {
                 let _ = app.emit_to(ISLAND, "island-hover", inside);
-                interactive = Some(inside);
+                hovered = Some(inside);
+            }
+            if orb_hovered != Some(on_orb) {
+                let _ = app.emit_to(ISLAND, "orb-hover", on_orb);
+                orb_hovered = Some(on_orb);
             }
         }
     });
@@ -1288,6 +1307,8 @@ pub fn run() {
             // adaptive-island: begin
             shape::island_clock,
             shape::set_island_motion,
+            shape::set_island_orb,
+            windows::island_open_tab,
             shape::island_metrics,
             arbiter::arbiter_post,
             // adaptive-island: end

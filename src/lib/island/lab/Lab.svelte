@@ -41,6 +41,8 @@
     animationSpeed: 100,
     reduceMotion: false,
     monitor: "primary",
+    orb: false,
+    orbSide: "left",
   });
 
   type PillProps = Record<string, unknown> & { kind: "idle" | "status" | "music" | "timer" };

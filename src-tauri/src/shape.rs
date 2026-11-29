@@ -141,6 +141,40 @@ pub fn hit_rect(t: f64, poll_ms: f64) -> Option<Rect> {
     Some(rect_of(&m, Shape { w, h: now.h.max(a.h).max(b.h), r: now.r }))
 }
 
+/// The round side button beside the pill (Orb.svelte). It rides the pill's
+/// edge, so its place is worked out from the same move as the pill itself.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Orb {
+    /// -1 = left of the pill, 1 = right.
+    pub side: f64,
+    /// Diameter (the pill's height).
+    pub size: f64,
+    /// Space between the pill and the button.
+    pub gap: f64,
+}
+
+static ORB: Mutex<Option<Orb>> = Mutex::new(None);
+
+/// The side button's square at `t`, if it is showing.
+pub fn orb_rect(t: f64) -> Option<Rect> {
+    let o = (*ORB.lock().unwrap())?;
+    let m = (*MOTION.lock().unwrap())?;
+    let s = shape_at(&m, t);
+    let edge = m.cx + o.side * s.w / 2.0;
+    let x = if o.side < 0.0 { edge - o.gap - o.size } else { edge + o.gap };
+    Some(Rect { x, y: m.top, w: o.size, h: o.size, r: o.size / 2.0 })
+}
+
+/// The page shows (Some) or hides (None) the side button.
+#[tauri::command]
+pub fn set_island_orb(orb: Option<Orb>) {
+    let ok = orb.map_or(true, |o| o.side.abs() == 1.0 && o.size.is_finite() && o.size > 0.0 && o.gap.is_finite() && o.gap >= 0.0);
+    if ok {
+        *ORB.lock().unwrap() = orb;
+    }
+}
+
 /// Is the shape in motion at `t`? (False when nothing has been sent yet.)
 pub fn moving(t: f64) -> bool {
     MOTION.lock().unwrap().as_ref().is_some_and(|m| !at_rest(&m.segment, t))
@@ -360,6 +394,31 @@ mod tests {
         assert_eq!((hit.x, hit.w, hit.h), (352.0, 128.0, 40.0));
         // The glass is the real 72 px pill, not the hover area.
         assert_eq!(glass_rect(10.0, 16.67).unwrap().w, 72.0);
+        set_for_test(None);
+    }
+
+    #[test]
+    fn side_button_rides_the_pill_edge() {
+        let _guard = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        let from = Shape { w: 72.0, h: 40.0, r: 20.0 };
+        let to = Shape { w: 300.0, h: 40.0, r: 20.0 };
+        let seg = Segment { t0: 0.0, from, velocity: Shape::default(), to, omega: 0.02 };
+        set_for_test(Some(Motion { segment: seg, cx: 416.0, top: 8.0, hover_min: 128.0 }));
+        *ORB.lock().unwrap() = Some(Orb { side: -1.0, size: 40.0, gap: 8.0 });
+        // At the start: left of the 72 px pill (its left edge is 380).
+        assert_eq!(orb_rect(0.0).unwrap(), Rect { x: 332.0, y: 8.0, w: 40.0, h: 40.0, r: 20.0 });
+        // Mid-move it follows the edge exactly; at rest, left of the 300 px pill.
+        let w = evaluate(&seg, 50.0).0.w;
+        close(orb_rect(50.0).unwrap().x, 416.0 - w / 2.0 - 48.0, 1e-9, "mid-move");
+        assert_eq!(orb_rect(10_000.0).unwrap().x, 416.0 - 150.0 - 48.0);
+        // Right side.
+        set_island_orb(Some(Orb { side: 1.0, size: 40.0, gap: 8.0 }));
+        assert_eq!(orb_rect(10_000.0).unwrap().x, 416.0 + 150.0 + 8.0);
+        // Nonsense is refused; None hides it.
+        set_island_orb(Some(Orb { side: 0.5, size: 40.0, gap: 8.0 }));
+        assert_eq!(orb_rect(10_000.0).unwrap().x, 574.0);
+        set_island_orb(None);
+        assert!(orb_rect(0.0).is_none());
         set_for_test(None);
     }
 
