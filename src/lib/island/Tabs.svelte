@@ -65,8 +65,9 @@
 ></div>
 
 <style>
-  .tabs { display: flex; flex: none; align-self: flex-start; }
-  .tabs.compact { align-self: center; }
+  /* Centred: with few modules on, the tabs hit their maximum width and the
+     bar is narrower than the panel. */
+  .tabs { display: flex; flex: none; align-self: center; }
   .tabs :global(.lg-tab) { font-size: var(--fs-small); font-weight: var(--fw-strong); }
   /* Optically centre icon + label in every tab (glisse trims text to cap height). */
   .tabs :global(.lg-tab-text) { text-box: none; line-height: 1; display: flex; align-items: center; justify-content: center; }
