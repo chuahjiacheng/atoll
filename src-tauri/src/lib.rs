@@ -206,11 +206,31 @@ fn sync_autostart(app: &AppHandle, wanted: bool) {
     let current = launcher.is_enabled().unwrap_or(false);
     let result = match (wanted, current) {
         (true, false) => launcher.enable(),
+        // Registered, but for another copy: point it at this one.
+        (true, true) if autostart_runs_other_copy(app) => launcher.enable(),
         (false, true) => launcher.disable(),
         _ => Ok(()),
     };
     if let Err(e) = result {
         eprintln!("[crest] start-with-Windows change failed: {e}");
+    }
+}
+
+/// Start with Windows is on, but its entry starts another copy of Atoll (a
+/// dev build in target\debug, or an older install folder), which would then
+/// open at sign-in instead of this one. The plugin only checks that an entry
+/// exists. Only release builds take the entry over: a dev build never takes
+/// it from an installed Atoll.
+fn autostart_runs_other_copy(app: &AppHandle) -> bool {
+    if cfg!(debug_assertions) {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let run = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    match run.and_then(|key| key.get_value::<String, _>(&app.package_info().name)) {
+        Ok(command) => !system::runs_exe(&command, &exe),
+        Err(_) => false, // not in HKCU (or unreadable): leave it alone
     }
 }
 
@@ -553,6 +573,16 @@ fn ask_pull_model(app: AppHandle, model: String) {
 #[tauri::command]
 fn ask_cancel_pull() {
     ask_setup::cancel_pull();
+}
+
+#[tauri::command]
+async fn ask_local_models() -> Result<Vec<ask_setup::LocalModel>, String> {
+    ask_setup::local_models().await
+}
+
+#[tauri::command]
+async fn ask_delete_model(app: AppHandle, model: String) -> Result<(), String> {
+    ask_setup::delete_model(&app, &model).await
 }
 
 #[tauri::command]
@@ -1504,6 +1534,8 @@ pub fn run() {
             ask_start_ollama,
             ask_pull_model,
             ask_cancel_pull,
+            ask_local_models,
+            ask_delete_model,
             ask_watch_key,
             ask_stop_watch_key,
             ask_paste_picture,

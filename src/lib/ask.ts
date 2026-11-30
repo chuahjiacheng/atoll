@@ -54,10 +54,18 @@ export interface SetupStatus {
 export interface SetupEvent {
   /** "ollama", a model name, or "gemini" / "groq" / "tavily" for keys. */
   target: string;
-  step: "downloading" | "checking" | "installing" | "starting" | "pulling" | "done" | "error" | "saved";
+  step: "downloading" | "checking" | "installing" | "starting" | "pulling" | "done" | "error" | "saved" | "removed";
   doneBytes: number;
   totalBytes: number;
   message: string;
+}
+
+/** A model Ollama has on this PC. */
+export interface LocalModel {
+  name: string;
+  sizeBytes: number;
+  /** An Ollama cloud model: answered remotely, nothing big stored here. */
+  cloud: boolean;
 }
 
 export const onSetup = (cb: (e: SetupEvent) => void): Promise<UnlistenFn> => listen<SetupEvent>("ask:setup", (e) => cb(e.payload));
@@ -68,6 +76,10 @@ export const setupApi = {
   startOllama: () => invoke<boolean>("ask_start_ollama"),
   pull: (model: string) => invoke<void>("ask_pull_model", { model }),
   cancelPull: () => invoke<void>("ask_cancel_pull"),
+  /** Models Ollama has (rejects when Ollama isn't running). */
+  localModels: () => invoke<LocalModel[]>("ask_local_models"),
+  /** Uninstall a model from Ollama, freeing its disk space. */
+  deleteModel: (model: string) => invoke<void>("ask_delete_model", { model }),
   /** After opening a key page: a copied key of this kind is saved by itself. */
   watchKey: (provider: "gemini" | "groq" | "tavily") => invoke<void>("ask_watch_key", { provider }),
   stopWatch: () => invoke<void>("ask_stop_watch_key"),

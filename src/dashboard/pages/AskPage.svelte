@@ -2,9 +2,24 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import GButton from "../../lib/glass/GButton.svelte";
-  import { AI_STUDIO_KEYS, GROQ_KEYS, OLLAMA_DOWNLOAD, OLLAMA_KEYS, TAVILY_KEYS, askApi, onAsk, onSetup, setupApi, type AskUsage, type SearchProvider } from "../../lib/ask";
+  import {
+    AI_STUDIO_KEYS,
+    GROQ_KEYS,
+    OLLAMA_DOWNLOAD,
+    OLLAMA_KEYS,
+    TAVILY_KEYS,
+    askApi,
+    onAsk,
+    onSetup,
+    setupApi,
+    type AskUsage,
+    type LocalModel,
+    type SearchProvider,
+    type SetupEvent,
+  } from "../../lib/ask";
   import type { Settings } from "../../lib/settings";
   import { change, toast } from "../store.svelte";
+  import { gb, inProgress, pct, stepText, uninstallModel } from "../askModels";
   import Section from "../ui/Section.svelte";
   import Row from "../ui/Row.svelte";
   import SwitchRow from "../ui/SwitchRow.svelte";
@@ -20,7 +35,9 @@
 
   let geminiModels = $state<string[]>([]);
   let groqModels = $state<string[]>([]);
-  let ollama = $state<{ running: boolean; models: string[]; error: string } | null>(null);
+  let ollama = $state<{ installed: boolean; running: boolean; models: LocalModel[] } | null>(null);
+  /** Latest progress of installing Ollama (from here or from Quick setup). */
+  let install = $state<SetupEvent | null>(null);
   let usage = $state<AskUsage | null>(null);
 
   onMount(() => {
@@ -30,9 +47,11 @@
     const un = onAsk((v) => {
       if (!v.busy) askApi.usage().then((u) => (usage = u));
     });
-    // Quick setup installed something: the local model list changes.
+    // Ollama or a model was installed or uninstalled: the lists change.
+    // (Quick setup on this page already shows errors as toasts.)
     const un2 = onSetup((e) => {
-      if (e.step === "done") checkOllama();
+      if (e.target === "ollama") install = e;
+      if (e.step === "done" || e.step === "removed") checkOllama();
     });
     return () => {
       un.then((f) => f());
@@ -42,11 +61,42 @@
 
   async function checkOllama() {
     try {
-      ollama = { running: true, models: await askApi.ollamaModels(), error: "" };
-    } catch (e) {
-      ollama = { running: false, models: [], error: String(e) };
+      const st = await setupApi.status();
+      const models = st.ollamaRunning ? await setupApi.localModels().catch(() => []) : [];
+      ollama = { installed: st.ollamaInstalled, running: st.ollamaRunning, models };
+    } catch {
+      ollama = { installed: false, running: false, models: [] };
     }
   }
+
+  function installOllama() {
+    install = { target: "ollama", step: "downloading", doneBytes: 0, totalBytes: 0, message: "" };
+    setupApi.installOllama().catch((e) => toast(String(e), true));
+  }
+
+  async function startOllama() {
+    toast("Starting Ollama");
+    if (!(await setupApi.startOllama())) open(OLLAMA_DOWNLOAD);
+    checkOllama();
+  }
+
+  const installing = $derived(inProgress(install));
+  const names = $derived(ollama?.models.map((m) => m.name) ?? []);
+  /** The model Ask answers with when Local is picked ("Automatic" = the first one). */
+  const usedModel = $derived(s.ask.ollamaModel || names[0] || "");
+  const ollamaHelp = $derived(
+    !ollama
+      ? "Checking…"
+      : installing && install
+        ? stepText(install)
+        : !ollama.installed
+          ? "Not installed. Local models need Ollama: Install downloads it from ollama.com, checks it's really from Ollama and sets it up for you (about 2 GB, no admin rights)."
+          : !ollama.running
+            ? "Installed but not running. Ask starts it by itself when needed."
+            : ollama.models.length
+              ? `Running, with ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"} downloaded. Uninstall one you don't use to free its space.`
+              : "Running, but no models yet. Quick setup above downloads one in a click.",
+  );
 
   const open = (url: string) => askApi.openLink(url).catch((e) => toast(String(e), true));
 
@@ -59,8 +109,8 @@
     ...[...new Set([...(s.ask.groqModel ? [s.ask.groqModel] : []), ...groqModels])].map((v) => ({ v, label: v })),
   ]);
   const ollamaOptions = $derived([
-    { v: "", label: ollama?.models[0] ? `Automatic (${ollama.models[0]})` : "Automatic (first installed)" },
-    ...[...new Set([...(s.ask.ollamaModel ? [s.ask.ollamaModel] : []), ...(ollama?.models ?? [])])].map((v) => ({ v, label: v })),
+    { v: "", label: names[0] ? `Automatic (${names[0]})` : "Automatic (first installed)" },
+    ...[...new Set([...(s.ask.ollamaModel ? [s.ask.ollamaModel] : []), ...names])].map((v) => ({ v, label: v })),
   ]);
   const local = $derived(s.ask.provider === "ollama");
 </script>
@@ -138,23 +188,42 @@
   <SelectRow label="Groq model" help="Automatic picks the fastest good model your key has." value={s.ask.groqModel} options={groqOptions} onchange={(v) => change("ask.groqModel", v)} />
 </Section>
 
-<Section title="Local (Ollama)" desc="Runs a model on this PC. Free and unlimited; it needs a good graphics card or plenty of memory.">
-  <Row
-    label="Ollama"
-    size="big"
-    icon="laptop"
-    help={!ollama
-      ? "Checking…"
-      : ollama.running
-        ? ollama.models.length
-          ? `Running, with ${ollama.models.length} ${ollama.models.length === 1 ? "model" : "models"} installed.`
-          : "Running, but no models yet. Quick setup above installs one in a click."
-        : "Not running. Quick setup above installs it; Ask starts it by itself when needed."}
-  >
-    <Badge kind={ollama?.running ? "connected" : "off"} />
-    <GButton label="Check again" icon="reset" iconSize={16} onclick={checkOllama} />
-    {#if ollama && !ollama.running}<GButton label="Start Ollama" onclick={async () => { toast("Starting Ollama"); if (!(await setupApi.startOllama())) open(OLLAMA_DOWNLOAD); checkOllama(); }} />{/if}
+<Section
+  title="Local (Ollama)"
+  desc="Runs a model on this PC: free, unlimited and private. It needs Ollama, a free app that has to be installed on this PC first, and a good graphics card or plenty of memory."
+>
+  <Row label="Ollama" size="big" icon="laptop" help={ollamaHelp}>
+    {#if installing}
+      {#if install?.totalBytes}<span class="pct tabular">{pct(install)}%</span>{/if}
+      <GButton label="Installing…" disabled />
+    {:else if ollama && !ollama.installed}
+      <Badge kind="notfound" />
+      <GButton label="Install Ollama" icon="download" iconSize={16} variant="filled" onclick={installOllama} />
+    {:else}
+      <Badge kind={ollama?.running ? "connected" : "off"} />
+      {#if ollama && !ollama.running}<GButton label="Start Ollama" onclick={startOllama} />{/if}
+      <GButton label="Check again" icon="reset" iconSize={16} onclick={checkOllama} />
+    {/if}
   </Row>
+  {#if installing && install?.totalBytes}
+    <div class="bar" role="progressbar" aria-label="Installing Ollama" aria-valuenow={pct(install)} aria-valuemin={0} aria-valuemax={100}>
+      <span style:width="{pct(install)}%"></span>
+    </div>
+  {/if}
+  {#if ollama?.running}
+    {#each ollama.models as m (m.name)}
+      {@const using = local && usedModel === m.name}
+      <Row
+        label={m.name}
+        help={m.cloud
+          ? "Ollama cloud model: answered online, nothing big is stored on this PC."
+          : `${gb(m.sizeBytes)} on this PC.${using ? " Ask answers with this one." : ""}`}
+      >
+        {#if using}<Badge kind="connected" />{/if}
+        <GButton label="Uninstall" icon="trash" iconSize={16} destructive onclick={() => uninstallModel(s, m.name, m.cloud ? 0 : m.sizeBytes)} />
+      </Row>
+    {/each}
+  {/if}
   <SelectRow label="Local model" help="Thinking is turned off so answers start in seconds." value={s.ask.ollamaModel} options={ollamaOptions} onchange={(v) => change("ask.ollamaModel", v)} />
 </Section>
 
@@ -262,6 +331,26 @@
 </Section>
 
 <style>
+  .bar {
+    height: 6px;
+    margin: 0 var(--sp-16) var(--sp-12);
+    border-radius: var(--r-pill);
+    background: var(--c-track);
+    overflow: hidden;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--c-accent);
+    border-radius: inherit;
+    transition: width 0.25s ease-out;
+  }
+  .pct {
+    color: var(--c-muted);
+    font-size: var(--fs-small);
+    min-width: 4ch;
+    text-align: right;
+  }
   .count {
     font-size: var(--fs-title);
     font-weight: var(--fw-strong);

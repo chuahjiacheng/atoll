@@ -399,6 +399,100 @@ pub fn cancel_pull() {
     PULL_RUN.fetch_add(1, Ordering::SeqCst);
 }
 
+/// A model Ollama has, for Settings' list of downloaded models.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalModel {
+    pub name: String,
+    /// Disk space it takes on this PC (shared layers counted in each model).
+    pub size_bytes: u64,
+    /// An Ollama cloud model: answered remotely, nothing big stored here.
+    pub cloud: bool,
+}
+
+/// Models in Ollama's `/api/tags` reply, in its order.
+pub fn local_models_from(list: &Value) -> Vec<LocalModel> {
+    let Some(models) = list.get("models").and_then(Value::as_array) else { return Vec::new() };
+    models
+        .iter()
+        .filter_map(|m| {
+            let name = m.get("name").and_then(Value::as_str)?.to_string();
+            let cloud = m.get("remote_host").is_some_and(|h| !h.is_null()) || name.ends_with("-cloud") || name.ends_with(":cloud");
+            Some(LocalModel { name, size_bytes: m.get("size").and_then(Value::as_u64).unwrap_or(0), cloud })
+        })
+        .collect()
+}
+
+/// The models Ollama has. Errors when Ollama isn't running.
+pub async fn local_models() -> Result<Vec<LocalModel>, String> {
+    let resp = client()?
+        .get(format!("{OLLAMA_API}/api/tags"))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .map_err(|_| "Ollama isn't running.".to_string())?;
+    let v: Value = resp.json().await.map_err(|_| "Ollama sent a reply Atoll couldn't read.".to_string())?;
+    Ok(local_models_from(&v))
+}
+
+/// Uninstall a model from Ollama and free its disk space (files another
+/// model still uses are kept by Ollama). Tells every window (`removed`).
+pub async fn delete_model(app: &AppHandle, model: &str) -> Result<(), String> {
+    let model = model.trim().to_string();
+    delete_from_ollama(&model).await?;
+    emit(app, SetupEvent { target: model.clone(), step: "removed".into(), message: format!("{model} uninstalled."), ..Default::default() });
+    Ok(())
+}
+
+async fn delete_from_ollama(model: &str) -> Result<(), String> {
+    if model.is_empty() {
+        return Err("No model given.".into());
+    }
+    if !start_ollama().await {
+        return Err("Ollama isn't running and won't start, so the model can't be uninstalled now.".into());
+    }
+    let c = client()?;
+    // A model Ask has loaded keeps its file open; unload it first. Only if it
+    // is loaded: asking to unload one that isn't would load it first.
+    let loaded = match c.get(format!("{OLLAMA_API}/api/ps")).timeout(Duration::from_secs(3)).send().await {
+        Ok(r) => r.json::<Value>().await.map(|v| ollama_models_loaded(&v)).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    if loaded.iter().any(|m| m == model) {
+        let _ = c
+            .post(format!("{OLLAMA_API}/api/generate"))
+            .json(&json!({ "model": model, "keep_alive": 0 }))
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await;
+    }
+    // "name" for Ollama versions before "model" was added.
+    let resp = c
+        .delete(format!("{OLLAMA_API}/api/delete"))
+        .json(&json!({ "model": model, "name": model }))
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|e| format!("Couldn't reach Ollama: {e}"))?;
+    match resp.status().as_u16() {
+        200 => Ok(()),
+        404 => Ok(()), // already gone
+        _ => {
+            let body = resp.text().await.unwrap_or_default();
+            let why = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["error"].as_str().map(str::to_string)).unwrap_or(body);
+            Err(format!("Ollama couldn't uninstall {model}: {why}"))
+        }
+    }
+}
+
+/// Names of the models Ollama has in memory (`/api/ps`).
+fn ollama_models_loaded(ps: &Value) -> Vec<String> {
+    ps.get("models")
+        .and_then(Value::as_array)
+        .map(|ms| ms.iter().filter_map(|m| m.get("name").or_else(|| m.get("model")).and_then(Value::as_str)).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 async fn pull_once(
     app: &AppHandle,
     model: &str,
@@ -590,6 +684,48 @@ mod tests {
                     let _ = s;
                 }
             }
+        });
+    }
+
+    #[test]
+    fn local_models_list_sizes_and_cloud_models() {
+        let tags = json!({ "models": [
+            { "name": "ministral-3:3b", "size": 2953840808u64 },
+            { "name": "gpt-oss:120b-cloud", "size": 384, "remote_host": "https://ollama.com:443" },
+            { "name": "odd" },
+            { "size": 5 }
+        ]});
+        let m = local_models_from(&tags);
+        assert_eq!(m.len(), 3, "an entry without a name is skipped");
+        assert_eq!(m[0], LocalModel { name: "ministral-3:3b".into(), size_bytes: 2953840808, cloud: false });
+        assert!(m[1].cloud);
+        assert_eq!((m[2].size_bytes, m[2].cloud), (0, false));
+        assert!(local_models_from(&json!({})).is_empty());
+        let ps = json!({ "models": [ { "name": "ministral-3:3b", "model": "ministral-3:3b" }, { "model": "gemma3:4b" } ] });
+        assert_eq!(ollama_models_loaded(&ps), vec!["ministral-3:3b", "gemma3:4b"]);
+    }
+
+    /// Real uninstall against this PC's Ollama, on a throwaway copy of an installed
+    /// model (a copy shares its files, so deleting it frees nothing and keeps the original):
+    /// `cargo test -p crest --lib probe_uninstall -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_uninstall() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let before = local_models().await.expect("Ollama not running");
+            let source = before.iter().find(|m| !m.cloud).expect("no local model to copy").name.clone();
+            let copy = "atoll-uninstall-probe:latest";
+            let r = client().unwrap().post(format!("{OLLAMA_API}/api/copy")).json(&json!({ "source": source, "destination": copy })).send().await.unwrap();
+            assert!(r.status().is_success(), "copy failed: {}", r.status());
+            assert!(local_models().await.unwrap().iter().any(|m| m.name == copy), "copy not listed");
+            let t = std::time::Instant::now();
+            delete_from_ollama(copy).await.expect("uninstall failed");
+            let after = local_models().await.unwrap();
+            println!("uninstalled {copy} in {} ms; still listed: {:?}", t.elapsed().as_millis(), after.iter().map(|m| &m.name).collect::<Vec<_>>());
+            assert!(!after.iter().any(|m| m.name == copy), "copy still there");
+            assert_eq!(after, before, "the other models are untouched");
+            delete_from_ollama(copy).await.expect("uninstalling a model that's already gone is fine");
         });
     }
 

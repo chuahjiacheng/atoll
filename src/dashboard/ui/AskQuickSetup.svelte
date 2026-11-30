@@ -23,6 +23,7 @@
   } from "../../lib/ask";
   import type { Settings } from "../../lib/settings";
   import { change, toast } from "../store.svelte";
+  import { inProgress, pct, stepText, uninstallModel } from "../askModels";
   import Row from "./Row.svelte";
   import Badge from "./Badge.svelte";
 
@@ -54,6 +55,10 @@
     refresh();
     const un = onSetup(async (e) => {
       progress = { ...progress, [e.target]: e };
+      if (e.step === "removed") {
+        await refresh();
+        return;
+      }
       if (e.step === "error") {
         toast(e.message, true);
         if (e.target === "ollama" || e.target === status?.suggested) auto = false;
@@ -83,22 +88,8 @@
     };
   });
 
-  const busy = (target: string) => {
-    const p = progress[target];
-    return !!p && !["done", "error", "saved"].includes(p.step);
-  };
+  const busy = (target: string) => inProgress(progress[target]);
   const ollamaBusy = $derived(busy("ollama"));
-
-  function pct(e: SetupEvent | undefined): number {
-    return e && e.totalBytes ? Math.min(100, Math.round((e.doneBytes / e.totalBytes) * 100)) : 0;
-  }
-  function gb(n: number): string {
-    return n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`;
-  }
-  function stepText(e: SetupEvent): string {
-    if (e.step === "downloading" || e.step === "pulling") return e.totalBytes ? `${gb(e.doneBytes)} of ${gb(e.totalBytes)}` : "Starting the download…";
-    return e.message;
-  }
 
   /** One click: whatever is missing, in order. */
   function setUpAll() {
@@ -183,8 +174,10 @@
     >
       {#if current && have}
         <Badge kind="connected" />
+        <GButton label="Uninstall" icon="trash" iconSize={16} destructive onclick={() => uninstallModel(s, m.name, m.downloadGb * 1e9)} />
       {:else if have}
         <GButton label="Use" onclick={() => use(m.name)} />
+        <GButton label="Uninstall" icon="trash" iconSize={16} destructive onclick={() => uninstallModel(s, m.name, m.downloadGb * 1e9)} />
       {:else if pulling}
         <span class="pct tabular">{pct(p)}%</span>
         <GButton label="Cancel" onclick={() => { setupApi.cancelPull(); progress = { ...progress, [m.name]: { ...p!, step: "error" } }; auto = false; }} />

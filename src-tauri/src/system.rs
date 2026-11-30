@@ -288,3 +288,31 @@ pub fn start_fullscreen_watch(app: AppHandle) {
         }
     });
 }
+
+/// Whether a start-up command (a Run registry value such as
+/// `C:\…\crest.exe ` or `"C:\…\crest.exe" --flag`) starts `exe`.
+pub fn runs_exe(command: &str, exe: &std::path::Path) -> bool {
+    let norm = |s: &str| s.to_lowercase().replace('/', "\\");
+    let command = norm(command.trim().trim_start_matches('"'));
+    let exe = norm(&exe.to_string_lossy());
+    command.strip_prefix(&exe).is_some_and(|rest| rest.is_empty() || rest.starts_with(['"', ' ', '\t']))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runs_exe;
+    use std::path::Path;
+
+    #[test]
+    fn start_up_entry_is_matched_to_the_exe_it_runs() {
+        let installed = Path::new(r"C:\Users\Jo Lee\AppData\Local\Atoll\crest.exe");
+        // auto-launch writes "<path> <args>" without quotes.
+        assert!(runs_exe(r"C:\Users\Jo Lee\AppData\Local\Atoll\crest.exe ", installed));
+        assert!(runs_exe(r#""c:\users\jo lee\appdata\local\atoll\crest.exe" --minimized"#, installed));
+        assert!(runs_exe("C:/Users/Jo Lee/AppData/Local/Atoll/crest.exe", installed));
+        // Another copy: the dev build, or a longer name that only starts the same.
+        assert!(!runs_exe(r"C:\Users\Jo Lee\twocodeclone\target\debug\crest.exe ", installed));
+        assert!(!runs_exe(r"C:\Users\Jo Lee\AppData\Local\Atoll\crest.exe.old ", installed));
+        assert!(!runs_exe("", installed));
+    }
+}
