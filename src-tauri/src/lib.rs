@@ -1191,6 +1191,30 @@ fn start_click_through(app: AppHandle) {
     });
 }
 
+/// The bridge and hooks, on start. A PC without Claude Code is checked every
+/// 30 s, so installing Claude Code after Atoll connects it without a restart.
+fn start_hook_setup(app: AppHandle) {
+    let _ = std::thread::Builder::new().name("hook-setup".into()).spawn(move || {
+        // Hooks from 1.0.2 and earlier point at a bridge in AppData, which the
+        // Claude desktop app's Code tab can't see properly; move them. After an
+        // update, the hooks' copy of the bridge is brought up to date.
+        hooks::migrate_if_moved();
+        let mut waited = false;
+        while !paths::claude_dir().is_dir() {
+            waited = true;
+            std::thread::sleep(Duration::from_secs(30));
+        }
+        if waited {
+            // Let Claude Code finish its own first start before touching its settings.
+            std::thread::sleep(Duration::from_secs(10));
+        }
+        // A fresh install (Connect on) sets the bridge and hooks up itself.
+        if app.state::<AppState>().settings.lock().unwrap().modules.claude {
+            hooks::install_if_missing();
+        }
+    });
+}
+
 /// Writes settings to disk at most every 400 ms (sliders send many updates).
 fn start_settings_saver(app: AppHandle) {
     std::thread::spawn(move || loop {
@@ -1279,7 +1303,15 @@ pub fn run() {
         return;
     }
     system::redirect_logs();
+    // No settings file yet: Atoll was just installed. Save the defaults right
+    // away so only this one start counts as the first.
+    let first_run = !settings::path().exists();
     let loaded = settings::load();
+    if first_run {
+        if let Err(e) = settings::save(&loaded) {
+            eprintln!("[atoll] could not save the first settings: {e}");
+        }
+    }
 
     let app = tauri::Builder::default()
         // Must be first: a second launch just opens the dashboard of the running one.
@@ -1490,7 +1522,7 @@ pub fn run() {
                 shortcuts::pause(window.app_handle(), false);
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let handle = app.handle().clone();
             let port = server::start(handle.clone())?;
             // Replies from the island hand the keyboard back to your last app.
@@ -1530,16 +1562,12 @@ pub fn run() {
                 tauri::async_runtime::spawn_blocking(move || usage::scan_recent(&h));
             }
             usage::start_sign_in_checks(handle.clone());
-            // Hooks from 1.0.2 and earlier point at a bridge in AppData, which the
-            // Claude desktop app's Code tab can't see properly; move them.
-            // A fresh install (Connect on) sets the bridge and hooks up itself.
-            let claude_on = current.modules.claude;
-            tauri::async_runtime::spawn_blocking(move || {
-                hooks::migrate_if_moved();
-                if claude_on {
-                    hooks::install_if_missing();
-                }
-            });
+            start_hook_setup(handle.clone());
+            // Just installed: show Settings, so it's clear Atoll is running and
+            // where everything is (the island alone is easy to miss).
+            if first_run {
+                windows::open_dashboard(&handle);
+            }
             start_settings_saver(handle);
             build_tray(app)?;
             system::update_tray(app.handle());

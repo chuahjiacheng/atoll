@@ -164,14 +164,46 @@ pub fn status() -> HookStatus {
     }
 }
 
+/// Prefix of copies moved aside because a hook was running them (see `copy_bridge`).
+const ASIDE_PREFIX: &str = "atoll-bridge.old-";
+
+/// Put `src` at `dst`, even while a hook is running the old `dst` (a waiting
+/// permission prompt keeps it running for minutes). Windows can't overwrite a
+/// running exe but can rename it, so the old copy is moved aside first; copies
+/// moved aside earlier are deleted once nothing runs them any more.
+fn copy_bridge(src: &Path, dst: &Path) -> Result<(), String> {
+    let dir = dst.parent().ok_or("bridge path has no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for e in entries.flatten() {
+            if e.file_name().to_string_lossy().starts_with(ASIDE_PREFIX) {
+                let _ = std::fs::remove_file(e.path()); // still running: next time
+            }
+        }
+    }
+    if std::fs::copy(src, dst).is_ok() {
+        return Ok(());
+    }
+    let aside = dir.join(format!("{ASIDE_PREFIX}{}.exe", crate::sessions::now_ms()));
+    std::fs::rename(dst, &aside).map_err(|e| format!("could not replace {}: {e}", dst.display()))?;
+    std::fs::copy(src, dst).map(|_| ()).map_err(|e| format!("could not copy bridge to {}: {e}", dst.display()))
+}
+
+/// Whether two files hold the same bytes (false if either can't be read).
+fn same_bytes(a: &Path, b: &Path) -> bool {
+    let len = |p: &Path| std::fs::metadata(p).map(|m| m.len()).ok();
+    match (len(a), len(b)) {
+        (Some(x), Some(y)) if x == y => matches!((std::fs::read(a), std::fs::read(b)), (Ok(x), Ok(y)) if x == y),
+        _ => false,
+    }
+}
+
 pub fn install() -> Result<HookStatus, String> {
     // 1. Put the bridge in its stable location.
     let src = paths::built_bridge().filter(|p| p.exists()).ok_or(
         "atoll-bridge.exe was not found next to the app. Build it first: npm run bridge",
     )?;
-    let dst = paths::installed_bridge();
-    std::fs::create_dir_all(dst.parent().unwrap()).map_err(|e| e.to_string())?;
-    std::fs::copy(&src, &dst).map_err(|e| format!("could not copy bridge to {}: {e}", dst.display()))?;
+    copy_bridge(&src, &paths::installed_bridge())?;
 
     // 2. Merge our hooks into settings.json (idempotent: strip, then add).
     let path = paths::claude_settings();
@@ -207,12 +239,26 @@ fn points_elsewhere(settings: &Value) -> bool {
 }
 
 /// On start: if the hooks still point at an old bridge location, or the
-/// bridge they run is missing, reinstall them so you don't have to. Leaves
-/// settings.json alone when the hooks aren't installed at all.
+/// bridge they run is missing, reinstall them so you don't have to. If they
+/// are fine but run an older bridge than the one that came with this Atoll
+/// (an update), the copy is brought up to date. Leaves settings.json alone
+/// when the hooks aren't installed at all.
 pub fn migrate_if_moved() {
     let Ok(settings) = read_settings(&paths::claude_settings()) else { return };
     let has_ours = !status().installed_events.is_empty() || statusline_is_ours(&settings);
-    if !has_ours || (!points_elsewhere(&settings) && paths::installed_bridge().exists()) {
+    if !has_ours {
+        return;
+    }
+    if !points_elsewhere(&settings) && paths::installed_bridge().exists() {
+        if let Some(src) = paths::built_bridge().filter(|p| p.exists()) {
+            let dst = paths::installed_bridge();
+            if !same_bytes(&src, &dst) {
+                match copy_bridge(&src, &dst) {
+                    Ok(()) => println!("[atoll] updated the hooks' bridge at {}", dst.display()),
+                    Err(e) => eprintln!("[atoll] could not update the hooks' bridge: {e}"),
+                }
+            }
+        }
         return;
     }
     match install() {
@@ -349,5 +395,53 @@ mod tests {
         // New location is outside AppData.
         assert!(!paths::installed_bridge().to_string_lossy().contains("AppData"));
         assert!(!paths::runtime_file().to_string_lossy().contains("AppData"));
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("atoll-hooks-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn bridge_copy_is_replaced_and_compared_by_content() {
+        let dir = scratch("plain");
+        let (src, dst) = (dir.join("new.exe"), dir.join("bin").join("atoll-bridge.exe"));
+        std::fs::write(&src, b"new bridge").unwrap();
+        assert!(!same_bytes(&src, &dst), "missing copy counts as different");
+        copy_bridge(&src, &dst).unwrap();
+        assert!(same_bytes(&src, &dst));
+        std::fs::write(&src, b"newer bridg").unwrap(); // same length, other bytes
+        assert!(!same_bytes(&src, &dst));
+        copy_bridge(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"newer bridg");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bridge_copy_works_while_a_hook_is_running_the_old_one() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("busy");
+        let (src, dst) = (dir.join("new.exe"), dir.join("bin").join("atoll-bridge.exe"));
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::fs::write(&src, b"new bridge").unwrap();
+        std::fs::write(&dst, b"old bridge").unwrap();
+        // A running exe can be read and renamed but not overwritten: same sharing as this handle.
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_DELETE: u32 = 4;
+        let running = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE).open(&dst).unwrap();
+        assert!(std::fs::copy(&src, &dst).is_err(), "test setup: a plain copy must fail here");
+        copy_bridge(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"new bridge");
+        let aside = || {
+            std::fs::read_dir(dst.parent().unwrap()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(ASIDE_PREFIX)).count()
+        };
+        assert_eq!(aside(), 1, "old copy moved aside");
+        // Once the old one stops running, the next copy cleans it up.
+        drop(running);
+        copy_bridge(&src, &dst).unwrap();
+        assert_eq!(aside(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

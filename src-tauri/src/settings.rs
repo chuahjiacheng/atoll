@@ -663,7 +663,10 @@ impl Default for Settings {
 
 impl Default for General {
     fn default() -> Self {
-        General { start_with_windows: false, show_tray: true, hide_fullscreen: true, language: "en-GB".into() }
+        // A fresh install starts with Windows, so the island is still there after
+        // a restart. Development builds don't: Windows would run them from target\debug.
+        let start_with_windows = !cfg!(debug_assertions);
+        General { start_with_windows, show_tray: true, hide_fullscreen: true, language: "en-GB".into() }
     }
 }
 

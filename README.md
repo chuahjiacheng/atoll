@@ -72,14 +72,28 @@ noticeably slower. For daily use, build the installer:
 npm run installer
 ```
 
-It produces `target\releaseundle
-sis\Atoll_<version>_x64-setup.exe`. Run it: Atoll is
+It produces `target\release\bundle\nsis\Atoll_<version>_x64-setup.exe`. Run it: Atoll is
 installed for your user (no admin rights) into `%LOCALAPPDATA%\Atoll`, gets a Start menu entry
 and shows up in **Settings → Apps → Installed apps** (and "Add or remove programs"), where you
 can uninstall it. Running a newer setup upgrades in place and keeps your hooks and settings.
 Each build deletes the setups of older versions from that folder, so only the newest is left.
-After installing, press **Settings → Claude Code → Reinstall** once so the hooks use the
-installed bridge, and turn on **Start with Windows** there.
+On its first start Atoll opens Settings, turns on **Start with Windows** and sets up Claude
+Code's hooks by itself (also when Claude Code is installed later: it checks every 30 s). After
+an update, the next start brings the hooks' copy of `atoll-bridge.exe` up to date.
+
+### Giving the installer to someone else
+
+The setup file is all they need: no admin rights, no Node, Rust or Visual C++ Redistributable
+(the app and the bridge carry their own C runtime). Tell them:
+
+- The setup isn't code-signed, so Windows SmartScreen shows "Windows protected your PC": click
+  **More info → Run anyway**. Their browser may also ask whether to keep the download.
+- Made and tested on Windows 11 (64-bit). [Unverified] Windows 10: the blur behind the island
+  needs Windows 11, so it would be missing there.
+- Claude Code (terminal or the Claude desktop app's Code tab) connects by itself. Spotify needs
+  only the Spotify app. **Ask** needs a free key or the one-click local setup (Settings → Ask).
+- Google Calendar shows "Google hasn't verified this app" until the verification in
+  `docs/google-verification.md` is done: **Advanced → Go to Atoll** to carry on.
 
 `npm run app:release` still builds a bare `target\release\crest.exe` without an installer.
 

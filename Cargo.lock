@@ -206,6 +206,7 @@ name = "atoll-bridge"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "static_vcruntime",
  "ureq",
 ]
 

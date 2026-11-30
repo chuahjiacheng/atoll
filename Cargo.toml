@@ -6,3 +6,31 @@ members = ["src-tauri", "bridge", "intel"] # permission-intel: analysis crate
 opt-level = "s"
 lto = true
 strip = true
+# One code unit: the optimiser sees the whole program, so the app comes out
+# smaller and a little faster. Only makes release builds slower.
+codegen-units = 1
+
+# Pictures (clipboard images, board thumbnails, Ask screenshots) are Atoll's
+# heaviest CPU work. Their codecs get full speed; everything else stays small.
+[profile.release.package.image]
+opt-level = 3
+[profile.release.package.png]
+opt-level = 3
+[profile.release.package.fdeflate]
+opt-level = 3
+[profile.release.package.miniz_oxide]
+opt-level = 3
+[profile.release.package.crc32fast]
+opt-level = 3
+[profile.release.package.simd-adler32]
+opt-level = 3
+[profile.release.package.zune-jpeg]
+opt-level = 3
+[profile.release.package.zune-core]
+opt-level = 3
+[profile.release.package.image-webp]
+opt-level = 3
+[profile.release.package.gif]
+opt-level = 3
+[profile.release.package.weezl]
+opt-level = 3
