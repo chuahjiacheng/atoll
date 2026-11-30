@@ -210,6 +210,10 @@ export interface Settings {
     contextScreen: boolean;
     /** Web search service for the Web button. */
     searchProvider: "tavily" | "ollama";
+    /** Attach the screen / search the web by itself when the question asks for it. */
+    autoContext: boolean;
+    /** Open Ask again when an answer finishes while it is closed. */
+    popupOnDone: boolean;
     seeded: boolean;
     seedVersion: number;
   };

@@ -196,8 +196,14 @@
 
 <Section
   title="What Ask can see"
-  desc="Each switch adds a button above the question box. Nothing is sent unless you press the button for that question."
+  desc="Each switch adds a button above the question box. Nothing is sent unless you press the button for that question, or the question asks for it and the switch below is on."
 >
+  <SwitchRow
+    label="Use these by itself when the question needs them"
+    help="“What's on my screen?” attaches a picture of your window (if that switch is on). “Search online for…”, “latest news”, “weather today” search the web (if a search key is saved)."
+    checked={s.ask.autoContext}
+    onchange={(v) => change("ask.autoContext", v)}
+  />
   <SwitchRow
     label="Your latest copy"
     help="Text, a copied picture or file names from your clipboard history. A copy Atoll marked as a secret (a token or password) is never sent."
@@ -243,6 +249,12 @@
     help="Saved on this PC so the chat is still there after a restart. A new chat starts by itself after 30 minutes without a question. Off: forgotten when Atoll closes."
     checked={s.ask.keepHistory}
     onchange={(v) => change("ask.keepHistory", v)}
+  />
+  <SwitchRow
+    label="Pop up when an answer is ready"
+    help="If you closed Ask while it was answering, it opens again when the answer is done: the small window if you asked there, the full Ask tab if you asked there. It closes once you point at it and move away."
+    checked={s.ask.popupOnDone}
+    onchange={(v) => change("ask.popupOnDone", v)}
   />
   <Row label="Clear the chat" help="Starts a new chat in the island.">
     <GButton label="Clear" onclick={() => askApi.clear().then(() => toast("Chat cleared"))} />

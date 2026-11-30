@@ -66,6 +66,12 @@ pub struct AskSettings {
     pub context_screen: bool,
     /// Web search service for the Web button: "tavily" | "ollama".
     pub search_provider: String,
+    /// Attach the screen or search the web by itself when the question asks
+    /// for it (only what is switched on above / has a search key).
+    pub auto_context: bool,
+    /// When an answer finishes while Ask is closed, open it again (the
+    /// compact window or the full tab, whichever the question came from).
+    pub popup_on_done: bool,
     /// One-time defaults (the Ask hotkey) have been added.
     pub seeded: bool,
     /// Later one-time changes applied (2 = default model moved to Flash-Lite).
@@ -87,6 +93,8 @@ impl Default for AskSettings {
             context_sessions: false,
             context_screen: false,
             search_provider: "tavily".into(),
+            auto_context: true,
+            popup_on_done: true,
             seeded: false,
             seed_version: 2,
         }

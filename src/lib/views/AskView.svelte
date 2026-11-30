@@ -25,12 +25,15 @@
     tone,
     compact = false,
     onExpand,
+    onSent,
   }: {
     tone: Tone;
     /** Shown in the compact window beside the pill: tighter, no mascot. */
     compact?: boolean;
     /** Compact only: open the full Ask tab. */
     onExpand?: () => void;
+    /** A question was just sent from here. */
+    onSent?: () => void;
   } = $props();
 
   let view = $state<AskView | null>(null);
@@ -208,15 +211,20 @@
     if (!t || busy) return;
     error = "";
     stick = true;
+    // Clear the box at once; put it all back if the question couldn't be sent.
+    const kept = { draft, attach, pictures };
+    draft = "";
+    attach = [];
+    pictures = [];
+    tick().then(grow);
+    onSent?.();
     try {
-      await askApi.send(t, attach, pictures.map((p) => p.path));
-      draft = "";
-      attach = [];
-      pictures = [];
-      await tick();
-      grow();
+      await askApi.send(t, kept.attach, kept.pictures.map((p) => p.path));
     } catch (e) {
       error = String(e);
+      if (!draft && !pictures.length) ({ draft, attach, pictures } = kept);
+      await tick();
+      grow();
     }
   }
 
@@ -340,7 +348,7 @@
           <div class="msg user">
             {#if m.attached?.length}
               <div class="attached">
-                {#each m.attached as a}<span class="att" title="Sent with this question">{a.label}</span>{/each}
+                {#each m.attached as a}<span class="att" class:pending={a.label.endsWith("attaching…")} title="Sent with this question">{a.label}</span>{/each}
               </div>
             {/if}
             <div class="bubble">{m.text}</div>
@@ -513,6 +521,7 @@
   .msg { display: flex; flex-direction: column; max-width: 100%; }
   .msg.user { align-items: flex-end; }
   .attached { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-4); margin-bottom: var(--sp-4); max-width: 85%; }
+  .att.pending { opacity: 0.6; }
   .att {
     font-size: var(--fs-label);
     color: var(--c-muted);

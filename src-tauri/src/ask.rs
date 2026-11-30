@@ -710,24 +710,47 @@ pub fn send(app: &AppHandle, text: String, attach: Vec<String>, pictures: Vec<St
     }
     let (main, _, backup) = choice(app);
     let mut plan = provider_plan(&main, backup, load_key().is_some(), load_named(GROQ_KEY).is_some())?;
-    let mut attached = gather(app, &attach)?;
     if pictures.len() > 6 {
         return Err("Send at most 6 pictures with one question.".into());
     }
+    let allowed = allowed_context(app);
+    if attach.iter().any(|k| !allowed.contains(k)) {
+        return Err(if attach.iter().any(|k| k == "web") && !allowed.iter().any(|k| k == "web") {
+            "Add a web search key in Settings → Ask first.".into()
+        } else {
+            "That context is switched off in Settings → Ask.".into()
+        });
+    }
+    // What to attach: the buttons you pressed, plus what the question itself
+    // asks for ("what's on my screen", "search online for …") when allowed.
+    let auto = app.state::<crate::AppState>().settings.lock().unwrap().ask.auto_context;
+    let mut kinds = attach;
+    if auto {
+        for k in auto_context(&text) {
+            if allowed.iter().any(|a| a == k) && !kinds.iter().any(|x| x == k) {
+                kinds.push(k.to_string());
+            }
+        }
+    }
+    let web = kinds.iter().any(|k| k == "web");
+    let mut attached = Vec::new();
     for p in &pictures {
         attached.push(picture_context(p)?);
     }
-    let web = attach.iter().any(|k| k == "web");
-    if web && !allowed_context(app).iter().any(|k| k == "web") {
-        return Err("Add a web search key in Settings → Ask first.".into());
-    }
     // Pictures go to Gemini, or to a local model that can see (checked when it
     // starts); Groq's fast models can't.
-    if attached.iter().any(|a| a.image.is_some()) {
+    if !attached.is_empty() || kinds.iter().any(|k| k == "screen") {
         plan.retain(|p| *p != Provider::Groq);
         if plan.is_empty() {
             return Err("Pictures need Gemini or a local model that can see. Add a Gemini key in Settings → Ask, or ask without the picture.".into());
         }
+    }
+    // The rest (a picture of the window, the clipboard, your sessions) is
+    // gathered after the question is already in the chat, so sending is
+    // instant. Until then each shows as a placeholder chip.
+    let gathering: Vec<String> = kinds.iter().filter(|k| k.as_str() != "web").cloned().collect();
+    for k in gathering.iter().rev() {
+        attached.insert(0, pending_context(k));
     }
     let now = now_ms();
 
@@ -751,6 +774,29 @@ pub fn send(app: &AppHandle, text: String, attach: Vec<String>, pictures: Vec<St
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let result = async {
+            if !gathering.is_empty() {
+                let (a2, kinds) = (app.clone(), gathering.clone());
+                let got = tauri::async_runtime::spawn_blocking(move || gather(&a2, &kinds))
+                    .await
+                    .map_err(|_| "Couldn't attach that.".to_string())
+                    .and_then(|r| r);
+                if app.state::<AskState>().run.load(Ordering::SeqCst) != run {
+                    return Ok(());
+                }
+                with_chat(&app, |c| {
+                    if let Some(m) = c.get_mut(uid) {
+                        m.attached.retain(|a| !is_pending(a));
+                        if let Ok(got) = &got {
+                            for (i, a) in got.iter().enumerate() {
+                                m.attached.insert(i, a.clone());
+                            }
+                        }
+                    }
+                });
+                save(&app);
+                emit(&app);
+                got?;
+            }
             if web {
                 let found = web_search(&app, &question).await;
                 app.state::<AskState>().searching.store(false, Ordering::SeqCst);
@@ -790,6 +836,51 @@ pub fn send(app: &AppHandle, text: String, attach: Vec<String>, pictures: Vec<St
         emit(&app);
     });
     Ok(())
+}
+
+/// A chip shown on the question while its context is being gathered.
+fn pending_context(kind: &str) -> Attached {
+    let label = match kind {
+        "screen" => "Screen",
+        "clipboard" => "Clipboard",
+        "sessions" => "Claude sessions",
+        _ => "Context",
+    };
+    Attached { kind: kind.to_string(), label: format!("{label} · attaching\u{2026}"), ..Default::default() }
+}
+
+fn is_pending(a: &Attached) -> bool {
+    a.text.is_empty() && a.image.is_none() && a.sources.is_empty() && a.label.ends_with("attaching\u{2026}")
+}
+
+/// What a question asks Ask to look at by itself: "screen" when it is about
+/// what is on the screen, "web" when it wants something looked up online.
+/// Plain word matching: instant, and the same for every provider.
+pub fn auto_context(question: &str) -> Vec<&'static str> {
+    let lower = question.to_lowercase().replace(['\u{2019}', '\''], "");
+    let words: String = lower.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    let q = format!(" {} ", words.split_whitespace().collect::<Vec<_>>().join(" "));
+    let has = |phrases: &[&str]| phrases.iter().any(|p| q.contains(&format!(" {p} ")));
+    let mut out = Vec::new();
+    const SCREEN: &[&str] = &[
+        "my screen", "the screen", "this screen", "on screen", "onscreen", "screenshot", "screen shot", "my monitor",
+        "this window", "my window", "that window", "this page", "this tab", "this app",
+        "looking at", "can you see", "do you see", "what do you see", "see my", "look at this", "look at my",
+        "this error", "this message",
+    ];
+    if has(SCREEN) {
+        out.push("screen");
+    }
+    const WEB: &[&str] = &[
+        "search the web", "search online", "search the internet", "search for", "search up", "web search", "do a search",
+        "google", "look up", "look it up", "lookup", "online", "on the web", "on the internet", "internet",
+        "latest", "news", "currently", "this week", "today", "yesterday", "weather", "price of", "stock price",
+        "who won", "score", "release date", "up to date", "recent", "tavily",
+    ];
+    if has(WEB) || q.starts_with(" search ") {
+        out.push("web");
+    }
+    out
 }
 
 /// What the model is sent: the chat, plus the pictures attached to question
@@ -2224,6 +2315,32 @@ mod tests {
 
     fn msg(id: u64, role: Role, text: &str) -> Msg {
         Msg { id, role, text: text.into(), at: 0, error: None, model: String::new(), provider: String::new(), attached: Vec::new() }
+    }
+
+    #[test]
+    fn auto_context_spots_screen_and_web_questions() {
+        let screen = ["what's on my screen", "Whats on my screen?", "what am I looking at", "can you see this window", "explain this error", "summarise this page", "Look at my screen and tell me what's wrong", "what’s on my screen right now"];
+        for q in screen {
+            assert_eq!(auto_context(q), vec!["screen"], "{q}");
+        }
+        let web = ["search online for the best keyboards", "search the latest iPhone price", "what's the weather in KL today", "google rust 2026 edition", "who won the match yesterday", "look up tauri 2 docs", "latest news on AI", "use tavily to find rust jobs"];
+        for q in web {
+            assert_eq!(auto_context(q), vec!["web"], "{q}");
+        }
+        let neither = ["Explain a regex: ^a+$", "Write a commit message for this diff", "what is 12 * 7", "translate hello to french", "how do I sort a vector in rust", "binary searching explained"];
+        for q in neither {
+            assert!(auto_context(q).is_empty(), "{q}: {:?}", auto_context(q));
+        }
+        assert_eq!(auto_context("what's on my screen? search online for it"), vec!["screen", "web"]);
+    }
+
+    #[test]
+    fn pending_chips_are_recognised_and_real_context_is_not() {
+        let p = pending_context("screen");
+        assert!(is_pending(&p));
+        assert_eq!(p.label, "Screen · attaching\u{2026}");
+        let real = Attached { kind: "screen".into(), label: "Screen · window".into(), text: "x".into(), image: Some("a.jpg".into()), ..Default::default() };
+        assert!(!is_pending(&real));
     }
 
     #[test]

@@ -243,7 +243,13 @@
   });
 
   // ---------- what the island shows ----------
-  const expanded = $derived((hovering && !onPeek) || pinned || previewExpanded || dropping || (inputFocused && windowFocused));
+  /** Ask finished an answer while it was closed and opened again by itself
+   *  (Settings → Ask → Pop up when an answer is ready). It stays until the
+   *  pointer has been on it, then closes like any hover. */
+  let askPopped = $state<"mini" | "panel" | null>(null);
+  /** Where the last question was asked: the compact window or the full tab. */
+  let askOrigin: "mini" | "panel" = "panel";
+  const expanded = $derived((hovering && !onPeek) || pinned || previewExpanded || dropping || (inputFocused && windowFocused) || askPopped === "panel");
   const perm = $derived(visiblePermissions[0] ?? null);
   const finished = $derived(finishedId ? (visibleSessions.find((s) => s.id === finishedId) ?? null) : null);
   // Claude ended its turn on a question with reply choices: it pops up (like a
@@ -297,9 +303,24 @@
       miniOpen = false;
       return;
     }
-    if (orbHover || hovering || (inputFocused && windowFocused)) return;
+    if (orbHover || hovering || (inputFocused && windowFocused) || askPopped === "mini") return;
     const id = setTimeout(() => (miniOpen = false), seconds("--dur-hover-grace") * 1000);
     return () => clearTimeout(id);
+  });
+  /** An answer finished: if Ask was closed meanwhile, open it where you asked. */
+  function popUpAsk() {
+    if (!settings?.ask.popupOnDone || !settings.modules.ask || mode !== "pill") return;
+    if (askOrigin === "mini" && miniAllowed) {
+      askPopped = "mini";
+      miniOpen = true;
+    } else {
+      chosenTab = "ask";
+      askPopped = "panel";
+    }
+  }
+  // Once the pointer comes onto the popped-up Ask, the usual hover rules take over.
+  $effect(() => {
+    if (hovering && askPopped) askPopped = null;
   });
   const mode = $derived<"pill" | "peek" | "panel" | "mini">(
     perm || asking ? "peek" : miniShown ? "mini" : expanded ? "panel" : digest || finished ? "peek" : "pill",
@@ -441,6 +462,8 @@
 
   /** Close the island (after paste, Esc, chevron, clicking elsewhere). */
   function done() {
+    askPopped = null;
+    closeMini();
     finishedId = null;
     pinned = false;
     pinnedByUser = false;
@@ -448,6 +471,7 @@
   }
 
   function openPanel(t = chosenTab) {
+    askPopped = null;
     closeMini();
     chosenTab = t;
     pinned = true;
@@ -578,7 +602,9 @@
       // ---- ask-assistant: begin ----
       onAsk((v) => {
         if (v.busy !== askState?.busy) askWriting = false;
+        const finishedAnswer = !!askState?.busy && !v.busy;
         askState = v;
+        if (finishedAnswer) popUpAsk();
       }),
       onAskDelta((d) => {
         if (d.id === askState?.busy && d.text) askWriting = true;
@@ -1084,7 +1110,7 @@
       <!-- Parked here until the full tab or the compact window takes it. -->
       <div class="ask-park" hidden>
         <div class="ask-node" bind:this={askNode}>
-          <AskView bind:this={askView} {tone} compact={mode === "mini"} onExpand={() => openTab("ask")} />
+          <AskView bind:this={askView} {tone} compact={mode === "mini"} onExpand={() => openTab("ask")} onSent={() => (askOrigin = mode === "mini" ? "mini" : "panel")} />
         </div>
       </div>
     {/if}
