@@ -957,6 +957,7 @@
       visible={mode === "pill" && settings.appearance.orb && settings.modules.ask}
       busy={askBusy}
       {sizeKey}
+      {signal}
     />
     <Shell
       {mode}

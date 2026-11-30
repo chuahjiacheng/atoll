@@ -46,6 +46,36 @@ export interface Appearance {
   /** The round side button beside the pill (one click opens Ask). */
   orb: boolean;
   orbSide: "left" | "right";
+  /** Outlines around the pill and the side button. */
+  outline: Outlines;
+}
+
+/** One outline (mirrors settings.rs `Outline`). */
+export interface Outline {
+  on: boolean;
+  /** custom = `color`; status follows Busy / Done / Error (else the accent). */
+  source: "custom" | "accent" | "status";
+  /** "#rrggbb" */
+  color: string;
+  /** 0.5..8 px, steps of 0.5 */
+  width: number;
+  /** 0..95 %, 0 = solid */
+  transparency: number;
+  style: "solid" | "dashed" | "dotted" | "double";
+  placement: "inside" | "outside";
+  /** Outside only, 0..10 px */
+  gap: number;
+  /** 0..100 % */
+  glow: number;
+}
+
+export interface Outlines {
+  pill: Outline;
+  orb: Outline;
+  /** The side button copies the pill's outline. */
+  orbSame: boolean;
+  /** The pill's outline stays while the island is open. */
+  keepOpen: boolean;
 }
 
 export interface Modules {

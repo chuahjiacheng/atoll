@@ -543,6 +543,45 @@ pub struct Appearance {
     pub orb: bool,
     /// "left" | "right": which side of the pill it sits on.
     pub orb_side: String,
+    /// Outlines around the pill and the side button.
+    pub outline: Outlines,
+}
+
+/// Outlines around the island (the pill, and its peeks and panel when
+/// `keep_open`) and around the round side button.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Outlines {
+    pub pill: Outline,
+    pub orb: Outline,
+    /// The side button copies the pill's outline. Turning this off in Settings
+    /// starts the button's own outline from a copy of the pill's.
+    pub orb_same: bool,
+    /// The pill's outline stays while the island is open (peeks, panel, compact Ask).
+    pub keep_open: bool,
+}
+
+/// One outline. Any colour is allowed: it is a line, not text, so no contrast rule.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Outline {
+    pub on: bool,
+    /// "custom" (`color`) | "accent" | "status" (follows Busy / Done / Error, else the accent).
+    pub source: String,
+    /// "#rrggbb", used when `source` is "custom".
+    pub color: String,
+    /// Thickness, 0.5..=8 logical px in steps of 0.5.
+    pub width: f32,
+    /// 0..=95 %: 0 is a solid line.
+    pub transparency: u32,
+    /// "solid" | "dashed" | "dotted" | "double"
+    pub style: String,
+    /// "inside" (on the edge, inwards) | "outside" (around the edge, `gap` away).
+    pub placement: String,
+    /// Outside only: space between the edge and the line, 0..=10 px.
+    pub gap: u32,
+    /// Soft light around the line in its colour, 0..=100 %.
+    pub glow: u32,
 }
 
 /// A status or accent colour: a named preset, or a custom hex the UI has
@@ -697,7 +736,53 @@ impl Default for Appearance {
             monitor: "primary".into(),
             orb: true,
             orb_side: "left".into(),
+            outline: Outlines::default(),
         }
+    }
+}
+
+impl Default for Outlines {
+    fn default() -> Self {
+        Outlines { pill: Outline::default(), orb: Outline::default(), orb_same: true, keep_open: true }
+    }
+}
+
+impl Default for Outline {
+    fn default() -> Self {
+        Outline {
+            on: false,
+            source: "accent".into(),
+            color: "#ffffff".into(),
+            width: 1.5,
+            transparency: 30,
+            style: "solid".into(),
+            placement: "inside".into(),
+            gap: 2,
+            glow: 0,
+        }
+    }
+}
+
+impl Outline {
+    fn sanitize(&mut self) {
+        let d = Outline::default();
+        if !["custom", "accent", "status"].contains(&self.source.as_str()) {
+            self.source = d.source;
+        }
+        self.color = self.color.trim().to_ascii_lowercase();
+        if !is_hex_color(&self.color) {
+            self.color = d.color;
+        }
+        self.width = if self.width.is_finite() { (self.width.clamp(0.5, 8.0) * 2.0).round() / 2.0 } else { d.width };
+        self.transparency = self.transparency.min(95);
+        if !["solid", "dashed", "dotted", "double"].contains(&self.style.as_str()) {
+            self.style = d.style;
+        }
+        if !["inside", "outside"].contains(&self.placement.as_str()) {
+            self.placement = d.placement;
+        }
+        self.gap = self.gap.min(10);
+        self.glow = self.glow.min(100);
     }
 }
 
@@ -805,6 +890,8 @@ impl Settings {
         if !["left", "right"].contains(&a.orb_side.as_str()) {
             a.orb_side = "left".into();
         }
+        a.outline.pill.sanitize();
+        a.outline.orb.sanitize();
         if !["peri", "mint", "peach", "lilac"].contains(&self.mascot.tone.as_str()) {
             self.mascot.tone = "peri".into();
         }
@@ -1130,5 +1217,44 @@ mod tests {
         assert!(s.modules.claude);
         assert_eq!(s.appearance.expanded_width, 720);
         assert_eq!(s.module_order[0], "claude");
+    }
+
+    #[test]
+    fn outline_defaults_off_and_fills_in_for_old_files() {
+        // A settings file from before outlines existed.
+        let s: Settings = serde_json::from_value(json!({ "appearance": { "opacity": 70 } })).unwrap();
+        let o = &s.appearance.outline;
+        assert!(!o.pill.on && !o.orb.on);
+        assert!(o.orb_same && o.keep_open);
+        assert_eq!(o.pill.width, 1.5);
+        // Only some outline fields: the rest stay default.
+        let next = s.merged(&json!({ "appearance": { "outline": { "pill": { "on": true, "color": "#FF00AA" } } } })).unwrap();
+        assert!(next.appearance.outline.pill.on);
+        assert_eq!(next.appearance.outline.pill.color, "#ff00aa");
+        assert_eq!(next.appearance.outline.pill.style, "solid");
+        assert!(!next.appearance.outline.orb.on);
+    }
+
+    #[test]
+    fn outline_values_are_clamped() {
+        let next = Settings::default()
+            .merged(&json!({ "appearance": { "outline": { "orb": {
+                "source": "rainbow", "color": "red", "width": 30.0, "transparency": 100,
+                "style": "groove", "placement": "middle", "gap": 99, "glow": 500
+            }, "pill": { "width": 0.1 } } } }))
+            .unwrap();
+        let o = &next.appearance.outline.orb;
+        assert_eq!(o.source, "accent");
+        assert_eq!(o.color, "#ffffff");
+        assert_eq!(o.width, 8.0);
+        assert_eq!(o.transparency, 95);
+        assert_eq!(o.style, "solid");
+        assert_eq!(o.placement, "inside");
+        assert_eq!(o.gap, 10);
+        assert_eq!(o.glow, 100);
+        assert_eq!(next.appearance.outline.pill.width, 0.5);
+        // Thickness snaps to half pixels.
+        let next = Settings::default().merged(&json!({ "appearance": { "outline": { "pill": { "width": 2.3 } } } })).unwrap();
+        assert_eq!(next.appearance.outline.pill.width, 2.5);
     }
 }

@@ -3,6 +3,7 @@
 // always match. No colour or size values live here: presets are CSS variables,
 // and the only literal colours are the user's own custom hex values.
 import type { Appearance, ColorChoice } from "./settings";
+import { outlineCss } from "./outline";
 
 export type Theme = "dark" | "light";
 export type ColorKey = "accent" | "busy" | "done" | "error";
@@ -121,6 +122,7 @@ export function appearanceVars(a: Appearance, theme: Theme): Record<string, stri
     vars["--c-accent-ink"] = luminance(a.accent.custom) > 0.3 ? "var(--ink-on-light)" : "var(--ink-on-dark)";
     vars["--c-accent-text"] = "var(--c-accent)";
   }
+  if (a.outline) Object.assign(vars, outlineCss(a.outline).vars);
   return vars;
 }
 
@@ -136,5 +138,7 @@ export function applyAppearance(a: Appearance, el: HTMLElement = document.docume
   for (const k of ["--c-accent-ink", "--c-accent-text"]) el.style.removeProperty(k);
   for (const [k, v] of Object.entries(appearanceVars(a, theme))) el.style.setProperty(k, v);
   el.dataset.lowTide = a.opacity / 100 < LOW_TIDE ? "true" : "false";
+  // Outline colour source and "keep when open" (read by Shell, Orb and the preview).
+  if (a.outline) Object.assign(document.documentElement.dataset, outlineCss(a.outline).data);
   return theme;
 }

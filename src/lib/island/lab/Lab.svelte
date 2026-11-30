@@ -43,6 +43,12 @@
     monitor: "primary",
     orb: false,
     orbSide: "left",
+    outline: {
+      pill: { on: false, source: "accent", color: "#ffffff", width: 1.5, transparency: 30, style: "solid", placement: "inside", gap: 2, glow: 0 },
+      orb: { on: false, source: "accent", color: "#ffffff", width: 1.5, transparency: 30, style: "solid", placement: "inside", gap: 2, glow: 0 },
+      orbSame: true,
+      keepOpen: true,
+    },
   });
 
   type PillProps = Record<string, unknown> & { kind: "idle" | "status" | "music" | "timer" };

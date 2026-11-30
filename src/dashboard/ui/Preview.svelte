@@ -127,25 +127,48 @@
     </svg>
 
     {#if mode === "collapsed"}
+      <!-- The pill and its side button (with their outlines), as on screen. -->
       <div
-        class="pill"
-        class:idle
-        bind:this={pill}
-        style:--pv-c={look ? `var(--c-${status})` : "var(--c-muted)"}
-        style:--pv-alpha={idle ? "var(--hull-alpha)" : "var(--pill-alpha)"}
+        class="pv-island"
+        style:--pv-zoom={zoom}
+        style:--pv-sig={look ? `var(--c-${status})` : "var(--c-accent)"}
       >
-        <Pip mood={look?.mood ?? "idle"} {tone} size={pipSize} />
-        {#if look}
-          <span class="word"><Icon name={look.icon} size={16} /><span>{look.word}</span></span>
-          <span class="label">{look.label}</span>
-          <span class="meta tabular">{look.meta}</span>
-        {:else}
-          <span class="grow"></span>
-          <span class="dot"></span>
+        {#if a.orb}
+          <span class="pv-orb {a.orbSide}" style:width="{h}px" style:height="{h}px">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <linearGradient id="pv-orb-blue" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="var(--c-orb-1)" />
+                  <stop offset="1" stop-color="var(--c-orb-2)" />
+                </linearGradient>
+              </defs>
+              <path
+                fill="url(#pv-orb-blue)"
+                d="M12 0q0 2.49.96 4.68.93 2.19 2.55 3.81t3.81 2.55Q21.51 12 24 12q-2.49 0-4.68.96-2.19.93-3.81 2.55t-2.55 3.81Q12 21.51 12 24q0-2.49-.96-4.68-.93-2.19-2.55-3.81t-3.81-2.55Q2.49 12 0 12q2.49 0 4.68-.96 2.19-.93 3.81-2.55t2.55-3.81Q12 2.49 12 0"
+              />
+            </svg>
+          </span>
         {/if}
+        <div
+          class="pill"
+          class:idle
+          bind:this={pill}
+          style:--pv-c={look ? `var(--c-${status})` : "var(--c-muted)"}
+          style:--pv-alpha={idle ? "var(--hull-alpha)" : "var(--pill-alpha)"}
+        >
+          <Pip mood={look?.mood ?? "idle"} {tone} size={pipSize} />
+          {#if look}
+            <span class="word"><Icon name={look.icon} size={16} /><span>{look.word}</span></span>
+            <span class="label">{look.label}</span>
+            <span class="meta tabular">{look.meta}</span>
+          {:else}
+            <span class="grow"></span>
+            <span class="dot"></span>
+          {/if}
+        </div>
       </div>
     {:else}
-      <div class="panel" bind:this={panel}>
+      <div class="panel" bind:this={panel} style:--pv-zoom={zoom * k}>
         <svg class="chips" width="116" height="6" viewBox="0 0 116 6" aria-hidden="true">
           {#each [0, 1, 2, 3, 4, 5] as i (i)}<rect x={i * 20} y="0" width="16" height="6" rx="3" class:on={i === 0} />{/each}
         </svg>
@@ -207,17 +230,36 @@
   .blockB {
     fill: var(--c-desk-block-b);
   }
-  .pill,
+  .pv-island,
   .panel {
     position: absolute;
     left: 50%;
     translate: -50% 0;
+  }
+  .pill,
+  .panel {
     box-sizing: border-box;
     background: rgba(var(--c-hull-rgb), var(--pv-alpha, var(--hull-alpha)));
     color: var(--c-ink);
   }
-  .pill {
+  .pv-island {
     top: var(--sp-16);
+  }
+  /* Outlines (Settings → Outline): the same variables as the island, drawn at
+     the preview's scale. --pv-ol is the colour, --pv-sig the status colour. */
+  .pill,
+  .panel {
+    --pv-ol: var(--ol-pill-c, transparent);
+    --pv-ol-glow: var(--ol-pill-glow, 0 0 0 0) color-mix(in srgb, var(--pv-ol) var(--ol-pill-glow-a, 0%), transparent);
+    outline: calc(var(--ol-pill-w, 0px) * var(--pv-zoom, 1)) var(--ol-pill-style, solid)
+      color-mix(in srgb, var(--pv-ol) var(--ol-pill-a, 0%), transparent);
+    outline-offset: calc(var(--ol-pill-offset, 0px) * var(--pv-zoom, 1));
+  }
+  :global(:root[data-ol-pill="status"]) .pill { --pv-ol: var(--pv-sig); }
+  :global(:root[data-ol-pill="status"]) .panel { --pv-ol: var(--c-accent); }
+  :global(:root[data-ol-open="off"]) .panel { --pv-ol: transparent; }
+  .pill {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--sp-8);
@@ -227,10 +269,33 @@
     box-shadow:
       0 0 0 var(--glow-spread) var(--pv-c),
       0 0 0 var(--glow-gap) rgb(var(--c-hull-rgb)),
-      0 0 var(--glow-blur) var(--glow-size) color-mix(in srgb, var(--pv-c) var(--glow-strength), transparent);
+      0 0 var(--glow-blur) var(--glow-size) color-mix(in srgb, var(--pv-c) var(--glow-strength), transparent),
+      var(--pv-ol-glow);
   }
   .pill.idle {
-    box-shadow: var(--shadow-preview);
+    box-shadow: var(--shadow-preview), var(--pv-ol-glow);
+  }
+  .pv-orb {
+    --pv-ol: var(--ol-orb-c, transparent);
+    --pv-ol-glow: var(--ol-orb-glow, 0 0 0 0) color-mix(in srgb, var(--pv-ol) var(--ol-orb-glow-a, 0%), transparent);
+    position: absolute;
+    top: 0;
+    box-sizing: border-box;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(var(--c-hull-rgb), var(--pill-alpha));
+    box-shadow: var(--shadow-preview), var(--pv-ol-glow);
+    outline: calc(var(--ol-orb-w, 0px) * var(--pv-zoom, 1)) var(--ol-orb-style, solid)
+      color-mix(in srgb, var(--pv-ol) var(--ol-orb-a, 0%), transparent);
+    outline-offset: calc(var(--ol-orb-offset, 0px) * var(--pv-zoom, 1));
+  }
+  :global(:root[data-ol-orb="status"]) .pv-orb { --pv-ol: var(--pv-sig); }
+  .pv-orb.left { right: calc(100% + var(--orb-gap) * var(--pv-zoom, 1)); }
+  .pv-orb.right { left: calc(100% + var(--orb-gap) * var(--pv-zoom, 1)); }
+  .pv-orb svg {
+    width: 52%;
+    height: 52%;
   }
   .word {
     display: flex;
@@ -269,7 +334,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--sp-8);
-    box-shadow: var(--shadow-preview);
+    box-shadow: var(--shadow-preview), var(--pv-ol-glow);
     overflow: hidden;
   }
   .chips rect {

@@ -19,6 +19,7 @@
     visible,
     busy = false,
     sizeKey = "",
+    signal = null,
   }: {
     side: "left" | "right";
     /** Shown only beside the collapsed pill. */
@@ -27,6 +28,8 @@
     busy?: boolean;
     /** Changes with the island's size settings, so the click area re-fits. */
     sizeKey?: string;
+    /** The pill's status, for an outline that follows the status colour. */
+    signal?: "busy" | "done" | "error" | "accent" | null;
   } = $props();
 
   let hovered = $state(false);
@@ -61,6 +64,7 @@
   class:busy
   aria-label="Ask AI"
   title="Ask AI"
+  style:--ol-sig={signal ? `var(--c-${signal})` : "var(--c-accent)"}
   tabindex={visible ? 0 : -1}
   inert={!visible}
   onpointerdown={() => (pressed = true)}
@@ -83,7 +87,19 @@
 </button>
 
 <style>
+  /* Outline colour (Settings → Appearance → Outline); registered so it fades. */
+  @property --ol-c {
+    syntax: "<color>";
+    inherits: false;
+    initial-value: transparent;
+  }
+  @property --ol-sig {
+    syntax: "<color>";
+    inherits: false;
+    initial-value: transparent;
+  }
   .orb {
+    --ol-c: var(--ol-orb-c, transparent);
     position: absolute;
     top: 0;
     width: var(--pill-h);
@@ -95,14 +111,21 @@
     place-items: center;
     cursor: pointer;
     background: rgba(var(--c-hull-rgb), var(--pill-alpha));
-    box-shadow: 0 16px 40px var(--c-drop);
+    box-shadow:
+      var(--ol-orb-glow, 0 0 0 0) color-mix(in srgb, var(--ol-c) var(--ol-orb-glow-a, 0%), transparent),
+      0 16px 40px var(--c-drop);
+    /* Inside the edge (negative offset) or around it: drawn over the button. */
+    outline: var(--ol-orb-w, 0px) var(--ol-orb-style, solid) color-mix(in srgb, var(--ol-c) var(--ol-orb-a, 0%), transparent);
+    outline-offset: var(--ol-orb-offset, 0px);
     opacity: 0;
     transform: scale(0.6);
     pointer-events: none;
     transition:
       opacity calc(var(--dur-fast) / var(--speed)) var(--ease-settle),
-      transform calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
+      transform calc(var(--dur-slow) / var(--speed)) var(--ease-settle),
+      --ol-c calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
   }
+  :global(:root[data-ol-orb="status"]) .orb { --ol-c: var(--ol-sig); }
   .orb.left { right: calc(100% + var(--orb-gap)); }
   .orb.right { left: calc(100% + var(--orb-gap)); }
   .orb.shown {

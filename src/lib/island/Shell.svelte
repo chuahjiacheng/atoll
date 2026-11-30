@@ -273,9 +273,14 @@
     if (!el) return;
     gsap.to(el, { "--glow": signal ? 1 : 0, duration: dur("slow"), ease: ease(), overwrite: "auto" });
   });
+
+  /** Outline colour when it follows the status (Settings → Outline → Status
+   *  colour): the status showing now, else the accent. Set on the shell and
+   *  its rim only (the property doesn't inherit, so nothing inside restyles). */
+  const outlineSig = $derived(signal ? `var(--c-${signal})` : "var(--c-accent)");
 </script>
 
-<div class="shell {mode}" class:text={mode !== "pill" || !quiet} data-signal={signal ?? lastSignal} bind:this={el}>
+<div class="shell {mode}" class:text={mode !== "pill" || !quiet} data-signal={signal ?? lastSignal} style:--ol-sig={outlineSig} bind:this={el}>
   <!-- glisse Liquid Glass body (rim light), tinted with the hull. -->
   <span class="glass-box" bind:this={glassBox}>
     <span class="glass-host" use:react={{ component: Glass, props: { className: "shell-glass" } }}></span>
@@ -304,6 +309,9 @@
   {#if progress !== null && mode === "pill"}
     <span class="progress" aria-hidden="true"><span style="transform: scaleX({Math.min(1, Math.max(0, progress))})"></span></span>
   {/if}
+
+  <!-- An outline drawn inside the edge, over the glass and the content. -->
+  <span class="rim" aria-hidden="true" style:--ol-sig={outlineSig}></span>
 </div>
 
 <style>
@@ -317,8 +325,20 @@
     inherits: false;
     initial-value: transparent;
   }
+  /* Outline colour (Settings → Appearance → Outline), on the shell and its rim. */
+  @property --ol-c {
+    syntax: "<color>";
+    inherits: false;
+    initial-value: transparent;
+  }
+  @property --ol-sig {
+    syntax: "<color>";
+    inherits: false;
+    initial-value: transparent;
+  }
   .shell {
     --glow: 0;
+    --ol-c: var(--ol-pill-c, transparent);
     position: relative;
     overflow: hidden;
     box-sizing: border-box;
@@ -328,9 +348,38 @@
       0 0 0 calc(var(--glow-gap) * var(--glow)) rgba(var(--c-hull-rgb), var(--glow)),
       0 0 calc(var(--glow-blur) * var(--glow)) calc(var(--glow-size) * var(--glow))
         color-mix(in srgb, var(--sig) calc(var(--glow-strength) * var(--glow)), transparent),
+      /* the outline's glow (0 0 0 0 when it has none) */
+      var(--ol-pill-glow, 0 0 0 0) color-mix(in srgb, var(--ol-c) var(--ol-pill-glow-a, 0%), transparent),
       /* drop shadow only: no inset highlight or hairline on the edge */
       0 16px 40px var(--c-drop);
-    transition: --sig calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
+    /* An outline outside the edge (its own outline is never clipped by overflow). */
+    outline: var(--ol-pill-out, 0px) var(--ol-pill-style, solid) color-mix(in srgb, var(--ol-c) var(--ol-pill-a, 0%), transparent);
+    outline-offset: var(--ol-pill-offset, 0px);
+    transition:
+      --sig calc(var(--dur-slow) / var(--speed)) var(--ease-settle),
+      --ol-c calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
+  }
+  /* An outline inside the edge: a layer over everything in the shell, since
+     the shell's own outline would be painted under its glass and content. */
+  .rim {
+    --ol-c: var(--ol-pill-c, transparent);
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    box-sizing: border-box;
+    border-radius: inherit;
+    border: var(--ol-pill-in, 0px) var(--ol-pill-style, solid) color-mix(in srgb, var(--ol-c) var(--ol-pill-a, 0%), transparent);
+    pointer-events: none;
+    transition: --ol-c calc(var(--dur-slow) / var(--speed)) var(--ease-settle);
+  }
+  :global(:root[data-ol-pill="status"]) .shell,
+  :global(:root[data-ol-pill="status"]) .rim {
+    --ol-c: var(--ol-sig);
+  }
+  /* "Keep it while open" off: the line fades out whenever the island isn't the pill. */
+  :global(:root[data-ol-open="off"]) .shell:not(.pill),
+  :global(:root[data-ol-open="off"]) .shell:not(.pill) > .rim {
+    --ol-c: transparent;
   }
   /* Warm-up only (warmPanel): let the invisible panel draw outside the pill. */
   .shell.warming { overflow: visible; }

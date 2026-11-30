@@ -7,13 +7,14 @@
   import { ScrollTrigger } from "gsap/ScrollTrigger";
   import { gsap } from "../../lib/motion";
   import { px, resolveTheme, watchSystem, type ColorKey } from "../../lib/theme";
-  import type { ColorChoice, Settings } from "../../lib/settings";
+  import type { ColorChoice, Outline, Settings } from "../../lib/settings";
   import { change } from "../store.svelte";
   import Section from "../ui/Section.svelte";
   import SwitchRow from "../ui/SwitchRow.svelte";
   import SliderRow from "../ui/SliderRow.svelte";
   import SegRow from "../ui/SegRow.svelte";
   import ColorRow from "../ui/ColorRow.svelte";
+  import OutlineColorRow from "../ui/OutlineColorRow.svelte";
   import Preview from "../ui/Preview.svelte";
 
   gsap.registerPlugin(ScrollTrigger);
@@ -47,6 +48,28 @@
     change("appearance.preset", "custom");
   };
   const color = (key: ColorKey) => (c: ColorChoice) => change(`appearance.${key}`, c);
+
+  // ---------- Outline ----------
+  /** Which outline the section is editing. */
+  let olTarget = $state<"pill" | "orb">("pill");
+  let olPicker = $state(false);
+  const ol = $derived(a.outline);
+  /** The side button follows the pill: its rows show the pill's values, locked. */
+  const olLocked = $derived(olTarget === "orb" && ol.orbSame);
+  const cur = $derived(olTarget === "orb" && !ol.orbSame ? ol.orb : ol.pill);
+  const olOff = $derived(olLocked || !cur.on);
+  const olSet = (patch: Partial<Outline>) => {
+    for (const [k, v] of Object.entries(patch)) change(`appearance.outline.${olTarget}.${k}`, v);
+  };
+  function orbSame(v: boolean) {
+    // Breaking away starts from the pill's outline, so only the differences need setting.
+    if (!v) change("appearance.outline.orb", { ...ol.pill });
+    change("appearance.outline.orbSame", v);
+  }
+  const orbNote = $derived(
+    olTarget === "orb" && (!a.orb || !s.modules.ask) ? "The side button is hidden (see Side button above), so this outline doesn't show yet." : "",
+  );
+
   const expandMs = $derived(Math.round((px("--dur-expand") * 100) / a.animationSpeed));
 
   // The preview card lifts off the page once it sticks (ScrollTrigger on the settings scroller).
@@ -235,6 +258,130 @@
     disabled={!a.orb || !s.modules.ask}
     onchange={(v) => change("appearance.orbSide", v)}
   />
+</Section>
+
+<Section title="Outline">
+  <SegRow
+    label="Outline for"
+    help="The pill and the round side button each have their own outline."
+    items={[
+      { id: "pill", label: "Pill" },
+      { id: "orb", label: "Side button" },
+    ]}
+    value={olTarget}
+    onchange={(v) => {
+      olTarget = v as "pill" | "orb";
+      olPicker = false;
+    }}
+    note={orbNote}
+  />
+  {#if olTarget === "orb"}
+    <SwitchRow
+      label="Same as the pill"
+      help={ol.orbSame ? "The side button copies the pill's outline. Turn off to give it its own." : "The side button has its own outline below."}
+      checked={ol.orbSame}
+      onchange={orbSame}
+    />
+  {/if}
+  <SwitchRow
+    label={olTarget === "pill" ? "Outline the pill" : "Outline the side button"}
+    help="A line around the edge, in any colour."
+    checked={cur.on}
+    disabled={olLocked}
+    onchange={(v) => olSet({ on: v })}
+  />
+  <OutlineColorRow
+    id="ol-{olTarget}"
+    label="Colour"
+    help="Follow the accent or the status, or pick any colour."
+    outline={cur}
+    {theme}
+    disabled={olOff}
+    open={olPicker}
+    ontoggle={() => (olPicker = !olPicker)}
+    onchange={(p) => olSet(p)}
+  />
+  <SliderRow
+    label="Thickness"
+    value={cur.width}
+    min={0.5}
+    max={8}
+    step={0.5}
+    unit="px"
+    unitWord="pixels"
+    disabled={olOff}
+    onchange={(v) => olSet({ width: v })}
+  />
+  <SliderRow
+    label="Transparency"
+    help="0% is a solid line; higher lets more of the desktop through."
+    value={cur.transparency}
+    min={0}
+    max={95}
+    step={5}
+    unit="%"
+    unitWord="percent"
+    disabled={olOff}
+    onchange={(v) => olSet({ transparency: v })}
+  />
+  <SegRow
+    label="Style"
+    help={cur.style === "double" ? "Double needs a thickness of 3 px or more to show two lines." : ""}
+    items={[
+      { id: "solid", label: "Solid" },
+      { id: "dashed", label: "Dashed" },
+      { id: "dotted", label: "Dotted" },
+      { id: "double", label: "Double" },
+    ]}
+    value={cur.style}
+    narrow
+    disabled={olOff}
+    onchange={(v) => olSet({ style: v as Outline["style"] })}
+  />
+  <SegRow
+    label="Position"
+    help={cur.placement === "inside" ? "On the edge, drawn inwards." : "Around the edge, with a gap between."}
+    items={[
+      { id: "inside", label: "Inside" },
+      { id: "outside", label: "Outside" },
+    ]}
+    value={cur.placement}
+    disabled={olOff}
+    onchange={(v) => olSet({ placement: v as Outline["placement"] })}
+  />
+  <SliderRow
+    label="Gap"
+    help={cur.placement === "outside" ? "Space between the edge and the line." : "Outside position only."}
+    value={cur.gap}
+    min={0}
+    max={10}
+    step={1}
+    unit="px"
+    unitWord="pixels"
+    disabled={olOff || cur.placement !== "outside"}
+    onchange={(v) => olSet({ gap: v })}
+  />
+  <SliderRow
+    label="Glow"
+    help="Soft light around the line, in its colour."
+    value={cur.glow}
+    min={0}
+    max={100}
+    step={5}
+    unit="%"
+    unitWord="percent"
+    disabled={olOff}
+    onchange={(v) => olSet({ glow: v })}
+  />
+  {#if olTarget === "pill"}
+    <SwitchRow
+      label="Keep it when the island opens"
+      help="Also outline the peeks, the expanded panel and the compact Ask window."
+      checked={ol.keepOpen}
+      disabled={!ol.pill.on}
+      onchange={(v) => change("appearance.outline.keepOpen", v)}
+    />
+  {/if}
 </Section>
 
 <Section title="Colours">
