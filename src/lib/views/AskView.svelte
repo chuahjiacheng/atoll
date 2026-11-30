@@ -404,8 +404,8 @@
     {/if}
 
     <div class="context" role="group" aria-label="Send with the next question">
-      <button type="button" class="ctx" title="Drag over part of your screen; the picture comes here (Ctrl+Alt+Q from anywhere)" onclick={() => askApi.snip()}>
-        <Icon name="image" size={14} />Snip
+      <button type="button" class="ctx snip" aria-label="Snip" title="Snip: drag over part of your screen; the picture comes here (Ctrl+Alt+Q from anywhere)" onclick={() => askApi.snip()}>
+        <Icon name="image" size={14} /><span class="ctx-label">Snip</span>
       </button>
       {#if view?.context.length}
         {#each view.context as k}
@@ -446,24 +446,34 @@
         spellcheck="true"
         data-lenis-prevent
       ></textarea>
-      {#if busy}
-        <GButton icon="stop" iconSize={16} ariaLabel="Stop answering" title="Stop" onclick={() => askApi.stop()} />
-      {:else}
-        <GButton icon="send" iconSize={16} ariaLabel="Send" title="Send (Enter)" variant="filled" type="submit" disabled={!draft.trim() && !pictures.length} />
-      {/if}
+      <!-- One button that turns into Stop: swapping two made React draw the new
+           one a beat late, the box lost 4px meanwhile, and the end of the
+           answer (its Copy row) was left just below the bottom edge. -->
+      <GButton
+        icon={busy ? "stop" : "send"}
+        iconSize={16}
+        ariaLabel={busy ? "Stop answering" : "Send"}
+        title={busy ? "Stop" : "Send (Enter)"}
+        variant={busy ? "glass" : "filled"}
+        type={busy ? "button" : "submit"}
+        disabled={!busy && !draft.trim() && !pictures.length}
+        onclick={busy ? () => askApi.stop() : undefined}
+      />
     </form>
   </div>
 {/if}
 
 <style>
   .ask { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-8); }
-  /* Compact window: tighter spacing; the context row scrolls sideways instead of cutting off. */
+  /* Compact window: tighter spacing. The context row (408px at the window's
+     narrowest) fits all five buttons: Snip shows only its icon, padding is
+     tighter, and the window Screen would picture is left to its tooltip. */
   .ask.compact { gap: var(--sp-6); }
   .ask.compact .head { min-height: 28px; }
   .ask.compact .log { gap: var(--sp-8); }
   .ask.compact .bubble { max-width: 90%; padding: var(--sp-6) var(--sp-10); }
-  .ask.compact .context { overflow-x: auto; scrollbar-width: none; }
-  .ask.compact .ctx-sub { max-width: 96px; }
+  .ask.compact .ctx { padding-inline: var(--sp-8); }
+  .ask.compact .ctx-sub, .ask.compact .snip .ctx-label { display: none; }
   .head { display: flex; align-items: center; gap: var(--sp-8); min-height: 32px; }
   .spacer { flex: 1; }
   .who { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-pill); background: var(--c-surface-card); }
@@ -546,12 +556,14 @@
   }
   .pic-x:hover { background: var(--c-err); color: var(--c-err-ink); }
   .pic-x:focus-visible { outline: none; box-shadow: 0 0 0 var(--focus-width) var(--c-accent); }
-  .context { display: flex; gap: var(--sp-6); flex-wrap: nowrap; overflow: hidden; }
+  /* Buttons keep their full width (squeezed ones ran their labels into each
+     other); if they ever don't fit, the row scrolls sideways. */
+  .context { display: flex; gap: var(--sp-6); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .ctx {
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: var(--sp-4);
-    min-width: 0;
     border: none;
     border-radius: var(--r-pill);
     background: var(--c-surface-card);
