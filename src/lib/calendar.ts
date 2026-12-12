@@ -1,6 +1,7 @@
 // Google Calendar: types mirror src-tauri/src/calendar.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { ScreenSpans } from "./reminder";
 
 export interface CalendarInfo {
   id: string;
@@ -105,17 +106,16 @@ export function monthGrid(month: number): number[] {
   return Array.from({ length: 42 }, (_, i) => new Date(first.getFullYear(), first.getMonth(), 1 - lead + i).getTime());
 }
 
+// The event to mention in the pill, and for how long: reminder.ts.
 
-/** The timed (not all-day, not declined) event to mention in the pill:
- *  starting within `minutes`, or started less than 5 minutes ago. */
-export function soonEvent(events: Timed[], now: number, minutes: number): Timed | null {
-  if (minutes <= 0) return null;
-  return (
-    events
-      .filter((e) => !e.allDay && !e.declined && e.startMs - now <= minutes * 60_000 && now - e.startMs < 5 * 60_000 && e.endMs > now)
-      .sort((a, b) => a.startMs - b.startMs)[0] ?? null
-  );
+/** Whether the screen is on, and when it was (src-tauri/src/screen.rs). */
+export interface ScreenState {
+  on: boolean;
+  spans: ScreenSpans;
 }
+export const screenState = () => invoke<ScreenState>("screen_state");
+export const onScreenState = (cb: (s: ScreenState) => void): Promise<UnlistenFn> =>
+  listen<ScreenState>("screen-state", (e) => cb(e.payload));
 
 /** "in 8 m", "now", "in 1 h 5 m". */
 export function untilText(startMs: number, now: number): string {

@@ -203,7 +203,7 @@
   />
   <SegRow
     label="Upcoming event in the pill"
-    help="The collapsed island names your next event this long before it starts. Claude needing you, errors and the focus timer still come first."
+    help="Shown this long before an event, and until your screen has been on for 3 minutes after it starts."
     items={[
       { id: "0", label: "Off" },
       { id: "5", label: "5 min" },
@@ -214,6 +214,20 @@
     value={String(s.calendar.pillMinutes)}
     disabled={!s.modules.calendar}
     onchange={(v) => change("calendar.pillMinutes", Number(v))}
+  />
+  <SwitchRow
+    label="Music covers reminders"
+    help="While Spotify is in the pill (song name or lyrics), an event reminder waits behind it and shows when the music stops."
+    checked={s.calendar.yieldToMusic}
+    disabled={!s.modules.calendar || s.calendar.pillMinutes === 0}
+    onchange={(v) => change("calendar.yieldToMusic", v)}
+  />
+  <SwitchRow
+    label="Claude Code covers reminders"
+    help="While Claude is working or has just finished, an event reminder waits behind its status. Claude needing you and errors come first either way."
+    checked={s.calendar.yieldToClaude}
+    disabled={!s.modules.calendar || s.calendar.pillMinutes === 0}
+    onchange={(v) => change("calendar.yieldToClaude", v)}
   />
   <SwitchRow
     label="Show declined events"

@@ -27,6 +27,10 @@ export interface Policy {
   musicFirst: boolean;
   focusDnd: boolean;
   errorsInFocus: boolean;
+  /** Settings → Calendar: music covers an event reminder. */
+  musicOverEvent?: boolean;
+  /** Settings → Calendar: Claude Code's status covers an event reminder. */
+  claudeOverEvent?: boolean;
 }
 
 export interface QueueItem {
@@ -51,7 +55,7 @@ export interface Decision {
 }
 
 /** Used until the first answer arrives, and outside the app (a browser tab has no arbiter). */
-export const DEFAULT_ORDER: PillKey[] = ["needs-you", "error", "focus", "assistant", "busy", "event", "done", "music", "idle"];
+export const DEFAULT_ORDER: PillKey[] = ["needs-you", "error", "focus", "assistant", "event", "busy", "done", "music", "idle"];
 
 /** The first state in the arbiter's order that is still on offer. */
 export function pickPill(order: readonly PillKey[], offered: ReadonlySet<ClaimKey>): PillKey {

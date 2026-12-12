@@ -382,11 +382,23 @@ pub struct Calendar {
     /// Show the next event in the collapsed island this many minutes before
     /// it starts (0 = never).
     pub pill_minutes: u32,
+    /// Music in the pill (song or lyrics) covers an event reminder (arbiter.rs).
+    pub yield_to_music: bool,
+    /// Claude Code's status in the pill (working, finished) covers an event reminder.
+    pub yield_to_claude: bool,
 }
 
 impl Default for Calendar {
     fn default() -> Self {
-        Calendar { client_id: String::new(), shown: BTreeMap::new(), days_ahead: 7, show_declined: false, pill_minutes: 10 }
+        Calendar {
+            client_id: String::new(),
+            shown: BTreeMap::new(),
+            days_ahead: 7,
+            show_declined: false,
+            pill_minutes: 10,
+            yield_to_music: false,
+            yield_to_claude: false,
+        }
     }
 }
 
@@ -1217,6 +1229,15 @@ mod tests {
         assert!(s.modules.claude);
         assert_eq!(s.appearance.expanded_width, 720);
         assert_eq!(s.module_order[0], "claude");
+    }
+
+    #[test]
+    fn reminder_cover_choices_default_off_and_merge() {
+        // A file from before the choices existed: nothing covers a reminder.
+        let s: Settings = serde_json::from_value(json!({ "calendar": { "pillMinutes": 15 } })).unwrap();
+        assert_eq!((s.calendar.pill_minutes, s.calendar.yield_to_music, s.calendar.yield_to_claude), (15, false, false));
+        let s = s.merged(&json!({ "calendar": { "yieldToMusic": true } })).unwrap();
+        assert_eq!((s.calendar.pill_minutes, s.calendar.yield_to_music, s.calendar.yield_to_claude), (15, true, false));
     }
 
     #[test]

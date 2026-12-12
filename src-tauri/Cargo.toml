@@ -98,4 +98,8 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
   # ask-assistant: picture of the window you were using (PrintWindow)
   "Win32_Storage_Xps",
+  # screen.rs: display on/off, lock and sleep, for event reminders
+  "Win32_System_Power",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemServices",
 ] }

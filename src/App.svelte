@@ -61,7 +61,8 @@
   import { copyPipLook, pipLook } from "./lib/pipLook.svelte"; // mascot
   import { napDelay } from "./lib/pip"; // mascot
   import Orb from "./lib/island/Orb.svelte";
-  import { calendarApi, onAgenda, onCalendarStatus, soonEvent, timed, untilText, type Agenda, type CalendarStatus } from "./lib/calendar";
+  import { calendarApi, onAgenda, onCalendarStatus, onScreenState, screenState, timed, untilText, type Agenda, type CalendarStatus } from "./lib/calendar";
+  import { nextReminderAt, soonEvent, updateDone, type ScreenSpans } from "./lib/reminder";
 
   // ---------- data ----------
   let settings = $state<Settings | null>(null);
@@ -214,9 +215,43 @@
   });
   const askWord = $derived(askWriting ? "Writing" : askState?.searching ? "Searching" : "Thinking");
   // ---- ask-assistant: end ----
-  const soon = $derived(
-    calOn && calStatus?.connected && agenda ? soonEvent(timed(agenda.events, now, false), now, settings?.calendar.pillMinutes ?? 10) : null,
-  );
+  // ---- event reminders (src/lib/reminder.ts) ----
+  // The pill names an event from Settings → Calendar's minutes before it
+  // until the screen has been on for 3 minutes after it starts.
+  /** When the screen was on (src-tauri/src/screen.rs); null until known, and outside the app. */
+  let screenSpans = $state<ScreenSpans | null>(null);
+  const REMINDERS_DONE_KEY = "atoll.remindersDone";
+  /** Reminders already over (key → event end), kept across restarts until their event ends. */
+  let remindersDone = $state<Record<string, number>>(loadRemindersDone());
+  function loadRemindersDone(): Record<string, number> {
+    try {
+      const v = JSON.parse(localStorage.getItem(REMINDERS_DONE_KEY) ?? "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  }
+  const pillMinutes = $derived(settings?.calendar.pillMinutes ?? 10);
+  const calEvents = $derived(calOn && calStatus?.connected && agenda ? timed(agenda.events, now, false) : []);
+  const soon = $derived(soonEvent(calEvents, now, pillMinutes, screenSpans, remindersDone));
+  $effect(() => {
+    // Only once the screen's history is known: until then an event that
+    // started earlier would count as seen.
+    if (!screenSpans) return;
+    const next = updateDone(untrack(() => remindersDone), calEvents, now, screenSpans);
+    if (!next) return;
+    remindersDone = next;
+    try {
+      localStorage.setItem(REMINDERS_DONE_KEY, JSON.stringify(next));
+    } catch {}
+  });
+  // Wake for the next reminder while nothing else keeps the clock going.
+  $effect(() => {
+    const at = nextReminderAt(calEvents, now, pillMinutes);
+    if (at === null) return;
+    const t = setTimeout(() => (now = Date.now()), Math.min(at - Date.now() + 50, 2 ** 31 - 1));
+    return () => clearTimeout(t);
+  });
 
   // ---------- focus timer ----------
   /** A session or break in progress (running or paused); null when ready or switched off. */
@@ -351,8 +386,9 @@
   });
   // ---------- which state gets the pill (src-tauri/src/arbiter.rs) ----------
   // Every source only says what it has to offer; the arbiter decides. Needs
-  // you and errors come first, then the focus timer, then agent status, an
-  // event about to start, and music (Settings → Spotify can put music ahead).
+  // you and errors come first, then the focus timer, then an event reminder,
+  // agent status and music (Settings → Spotify can put music ahead of agent
+  // status; Settings → Calendar can let either cover the reminder).
   const musicFirst = $derived(settings?.spotify.pillPriority === "spotify");
   const claims = $derived.by<Claim[]>(() => {
     const c: Claim[] = [];
@@ -371,7 +407,13 @@
     if (musicInPill) c.push({ key: "music" });
     return c;
   });
-  const policy = $derived<Policy>({ musicFirst, focusDnd: dnd, errorsInFocus: settings?.focus.errors === "show" });
+  const policy = $derived<Policy>({
+    musicFirst,
+    focusDnd: dnd,
+    errorsInFocus: settings?.focus.errors === "show",
+    musicOverEvent: !!settings?.calendar.yieldToMusic,
+    claudeOverEvent: !!settings?.calendar.yieldToClaude,
+  });
   let decision = $state<Decision | null>(null);
   const arbiter = createArbiter((d) => (decision = d));
   // Posted only when the set of claims changes, never on a tick.
@@ -596,6 +638,7 @@
     focusApi.get().then((f) => (focus = f));
     calendarApi.status().then((c) => (calStatus = c));
     calendarApi.agenda().then((a) => (agenda = a));
+    screenState().then((s) => (screenSpans = s.spans)).catch(() => {});
 
     askApi.get().then((v) => (askState = v)).catch(() => {}); // ask-assistant
     const unlisten = [
@@ -626,6 +669,10 @@
       onSpotifyStatus((s) => (spotify = s)),
       onCalendarStatus((c) => (calStatus = c)),
       onAgenda((a) => (agenda = a)),
+      onScreenState((s) => {
+        screenSpans = s.spans;
+        now = Date.now(); // the clock may have been still while the screen was off
+      }),
       onLyrics((l) => (lyrics = l)),
       onClipboard((c) => (lastClip = c[0] ?? null)),
       onHover(setHover),
@@ -708,7 +755,7 @@
 
   // The clock only ticks while something on screen depends on time.
   // Idle and collapsed, nothing runs.
-  const needsClock = $derived(expanded || !!perm || !!asking || !!finished || musicInPill || pillStatus === "working" || pillStatus === "done" || !!timer);
+  const needsClock = $derived(expanded || !!perm || !!asking || !!finished || musicInPill || pillStatus === "working" || pillStatus === "done" || !!timer || !!soon);
   // (Lyric lines have their own timer, aimed at each line: see lyricNow.)
   const tickMs = $derived(seconds("--dur-tick") * 1000);
   $effect(() => {

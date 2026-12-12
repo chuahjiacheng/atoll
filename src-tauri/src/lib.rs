@@ -58,6 +58,7 @@ mod sessions;
 mod settings;
 mod arbiter; // adaptive-island: decides what the island shows (statechart)
 mod shape; // adaptive-island: the island's shape over time, shared by the glass and the hover test
+mod screen; // screen on/off, for event reminders
 mod shortcuts;
 mod spotify;
 mod spotify_local;
@@ -387,6 +388,8 @@ fn reset_settings(app: AppHandle, section: String) -> Result<Settings, String> {
             next.calendar.days_ahead = defaults.calendar.days_ahead;
             next.calendar.show_declined = defaults.calendar.show_declined;
             next.calendar.pill_minutes = defaults.calendar.pill_minutes;
+            next.calendar.yield_to_music = defaults.calendar.yield_to_music;
+            next.calendar.yield_to_claude = defaults.calendar.yield_to_claude;
         }
         "clipboard" => {
             next.clipboard = defaults.clipboard;
@@ -1393,6 +1396,7 @@ pub fn run() {
             shape::island_metrics,
             arbiter::arbiter_post,
             // adaptive-island: end
+            screen::screen_state,
             get_settings,
             update_settings,
             reset_settings,
@@ -1586,6 +1590,7 @@ pub fn run() {
             focus::start(handle.clone());
             routines::start(handle.clone());
             calendar::start(handle.clone());
+            screen::start(handle.clone());
             search::start(handle.clone()); // search-clipboard
             system::start_fullscreen_watch(handle.clone());
             {

@@ -159,6 +159,10 @@ export interface CalendarSettings {
   showDeclined: boolean;
   /** Minutes before an event that the pill mentions it (0 = never). */
   pillMinutes: number;
+  /** Music in the pill (song or lyrics) covers an event reminder. */
+  yieldToMusic: boolean;
+  /** Claude Code's status in the pill (working, finished) covers an event reminder. */
+  yieldToClaude: boolean;
 }
 
 export interface Settings {

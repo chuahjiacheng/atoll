@@ -41,6 +41,12 @@ pub const MIN_DWELL_MS: f64 = 400.0;
 /// A claim re-arriving with a new identity inside this window is counted with the one before.
 pub const COALESCE_MS: f64 = 1500.0;
 
+// Why an event reminder sits where it does.
+const EVENT_SOON: &str = "an event starts soon and nothing urgent is on";
+const EVENT_BEHIND_MUSIC: &str = "waits: music covers event reminders (Settings → Calendar)";
+const EVENT_BEHIND_AGENT: &str = "waits: Claude Code's status covers event reminders (Settings → Calendar)";
+const EVENT_BEHIND_BOTH: &str = "waits: music and Claude Code's status cover event reminders (Settings → Calendar)";
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Key {
     // Surfaces, in their fixed order.
@@ -141,6 +147,12 @@ pub struct Policy {
     /// Settings → Focus timer: errors are shown during focus instead of held.
     #[serde(default)]
     pub errors_in_focus: bool,
+    /// Settings → Calendar: music (song or lyrics) covers an event reminder.
+    #[serde(default)]
+    pub music_over_event: bool,
+    /// Settings → Calendar: Claude Code's status (working, finished) covers an event reminder.
+    #[serde(default)]
+    pub claude_over_event: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -273,25 +285,37 @@ impl Arbiter {
         }
         // You just asked something: the answer beats agent status, events and music.
         push(Key::Assistant, false, "Ask is answering your question");
-        // An event about to start beats music, idle and a finished task, but
-        // not an agent at work.
-        let event_blocked = has(Key::Busy);
-        if policy.music_first {
-            if !event_blocked {
-                push(Key::Event, false, "an event starts soon and nothing urgent is on");
+        // Agent status and music, in the order Settings → Spotify gives them.
+        let rest = if policy.music_first { [Key::Music, Key::Busy, Key::Done] } else { [Key::Busy, Key::Done, Key::Music] };
+        // An event reminder goes just above the first of them that Settings →
+        // Calendar does not let cover it; the ones before it cover it.
+        let covers = |k: Key| if k == Key::Music { policy.music_over_event } else { policy.claude_over_event };
+        let at = rest.iter().position(|k| has(*k) && !covers(*k)).unwrap_or(rest.len());
+        let covering = &rest[..at];
+        let music_covers = has(Key::Event) && covering.iter().any(|k| *k == Key::Music && has(*k));
+        let agent_covers = has(Key::Event) && covering.iter().any(|k| *k != Key::Music && has(*k));
+        let event_why = match (music_covers, agent_covers) {
+            (true, true) => EVENT_BEHIND_BOTH,
+            (true, false) => EVENT_BEHIND_MUSIC,
+            (false, true) => EVENT_BEHIND_AGENT,
+            (false, false) => EVENT_SOON,
+        };
+        let over_agent = has(Key::Busy) || has(Key::Done);
+        for (i, key) in rest.iter().copied().enumerate() {
+            if i == at {
+                push(Key::Event, false, event_why);
             }
-            let over_agent = has(Key::Busy) || has(Key::Done);
-            push(Key::Music, false, if over_agent { "music is given the pill (Settings → Spotify)" } else { "music playing, nothing more urgent" });
-            push(Key::Busy, false, "agent status");
-            if event_blocked {
-                push(Key::Event, false, "waits while the agent is working");
-            }
-            push(Key::Done, false, "agent status");
-        } else {
-            push(Key::Busy, false, "agent status");
-            push(Key::Event, false, "an event starts soon and nothing urgent is on");
-            push(Key::Done, false, "agent status");
-            push(Key::Music, false, "music playing, nothing more urgent");
+            let why = match key {
+                Key::Music if music_covers => "music covers the event reminder (Settings → Calendar)",
+                Key::Music if policy.music_first && over_agent => "music is given the pill (Settings → Spotify)",
+                Key::Music => "music playing, nothing more urgent",
+                _ if agent_covers => "agent status covers the event reminder (Settings → Calendar)",
+                _ => "agent status",
+            };
+            push(key, false, why);
+        }
+        if at == rest.len() {
+            push(Key::Event, false, event_why);
         }
         out.push(Ranked { key: Key::Idle, held: false, why: "nothing to show" });
         out
@@ -411,7 +435,7 @@ impl Arbiter {
                 Some((Status::RateLimited, left)) => (Status::RateLimited, format!("its source took the pill a moment ago: {:.0} ms to go", left)),
                 Some((_, left)) => (Status::Dwell, format!("what is showing stays up a moment: {:.0} ms to go", left)),
                 None if r.held => (Status::Held, r.why.to_string()),
-                None => (Status::Waiting, if r.key == Key::Event && self.present.contains_key(&Key::Busy) { r.why.to_string() } else { format!("behind {}", name(self.pill)) }),
+                None => (Status::Waiting, if r.key == Key::Event && r.why != EVENT_SOON { r.why.to_string() } else { format!("behind {}", name(self.pill)) }),
             };
             queue.push(item(r.key, status, why, &self.present));
         }
@@ -481,10 +505,16 @@ mod tests {
     use super::*;
     use Key::*;
 
-    const PLAIN: Policy = Policy { music_first: false, focus_dnd: false, errors_in_focus: false };
-    const MUSIC_FIRST: Policy = Policy { music_first: true, focus_dnd: false, errors_in_focus: false };
-    const DND: Policy = Policy { music_first: false, focus_dnd: true, errors_in_focus: false };
-    const DND_SHOW_ERRORS: Policy = Policy { music_first: false, focus_dnd: true, errors_in_focus: true };
+    const PLAIN: Policy = Policy { music_first: false, focus_dnd: false, errors_in_focus: false, music_over_event: false, claude_over_event: false };
+    const MUSIC_FIRST: Policy = Policy { music_first: true, ..PLAIN };
+    const DND: Policy = Policy { focus_dnd: true, ..PLAIN };
+    const DND_SHOW_ERRORS: Policy = Policy { focus_dnd: true, errors_in_focus: true, ..PLAIN };
+    // Settings → Calendar: what may cover an event reminder.
+    const MUSIC_COVERS: Policy = Policy { music_over_event: true, ..PLAIN };
+    const CLAUDE_COVERS: Policy = Policy { claude_over_event: true, ..PLAIN };
+    const BOTH_COVER: Policy = Policy { music_over_event: true, claude_over_event: true, ..PLAIN };
+    const MUSIC_FIRST_COVERS: Policy = Policy { music_first: true, music_over_event: true, ..PLAIN };
+    const MUSIC_FIRST_BOTH: Policy = Policy { music_first: true, music_over_event: true, claude_over_event: true, ..PLAIN };
 
     fn input(keys: &[Key], policy: Policy) -> Input {
         Input { seq: 0, claims: keys.iter().map(|k| Claim { key: *k, token: None }).collect(), policy }
@@ -518,14 +548,15 @@ mod tests {
             // Needs you and errors always beat music.
             (&[NeedsYou, Music], MUSIC_FIRST, NeedsYou),
             (&[Error, Music], MUSIC_FIRST, Error),
-            // An event beats music, idle and a finished task; a working agent beats it.
+            // An event reminder beats music and agent status unless Settings →
+            // Calendar lets them cover it (calendar_settings_choose_what_covers_a_reminder).
             (&[Event, Music], PLAIN, Event),
             (&[Event, Done], PLAIN, Event),
-            (&[Event, Busy], PLAIN, Busy),
+            (&[Event, Busy], PLAIN, Event),
             (&[Event, Music], MUSIC_FIRST, Event),
             (&[Event, Done, Music], MUSIC_FIRST, Event),
-            (&[Event, Busy], MUSIC_FIRST, Busy),
-            (&[Event, Busy, Music], MUSIC_FIRST, Music),
+            (&[Event, Busy], MUSIC_FIRST, Event),
+            (&[Event, Busy, Music], MUSIC_FIRST, Event),
             (&[Event, Error], PLAIN, Error),
             (&[Event, NeedsYou], PLAIN, NeedsYou),
             // The focus timer beats everything but needs you, and errors unless focus holds them.
@@ -555,6 +586,78 @@ mod tests {
             assert_eq!(d.order[0], *want);
             assert_eq!(d.recheck_in, None, "nothing may be left waiting on a clock: {claims:?}");
         }
+    }
+
+    #[test]
+    fn calendar_settings_choose_what_covers_a_reminder() {
+        // [claims, policy, pill, order without idle]
+        let rows: &[(&[Key], Policy, Key, &[Key])] = &[
+            // Nothing covers it (the default).
+            (&[Event, Busy, Music], PLAIN, Event, &[Event, Busy, Music]),
+            // Claude Code's status covers it: working and finished both.
+            (&[Event, Busy], CLAUDE_COVERS, Busy, &[Busy, Event]),
+            (&[Event, Done], CLAUDE_COVERS, Done, &[Done, Event]),
+            (&[Event, Music], CLAUDE_COVERS, Event, &[Event, Music]),
+            (&[Event, Busy, Music], CLAUDE_COVERS, Busy, &[Busy, Event, Music]),
+            // Music covers it (song name or lyrics alike: both are the music claim).
+            (&[Event, Music], MUSIC_COVERS, Music, &[Music, Event]),
+            (&[Event, Busy], MUSIC_COVERS, Event, &[Event, Busy]),
+            // Claude would get the pill over music, and Claude may not cover
+            // the reminder: the reminder shows.
+            (&[Event, Busy, Music], MUSIC_COVERS, Event, &[Event, Busy, Music]),
+            // Music gets the pill over Claude (Settings → Spotify) and covers the reminder.
+            (&[Event, Busy, Music], MUSIC_FIRST_COVERS, Music, &[Music, Event, Busy]),
+            (&[Event, Done], MUSIC_FIRST_COVERS, Event, &[Event, Done]),
+            // Both cover it.
+            (&[Event, Busy, Music], BOTH_COVER, Busy, &[Busy, Music, Event]),
+            (&[Event, Busy, Music], MUSIC_FIRST_BOTH, Music, &[Music, Busy, Event]),
+            (&[Event, Done], BOTH_COVER, Done, &[Done, Event]),
+            (&[Event], BOTH_COVER, Event, &[Event]),
+            // Needs you, errors, the focus timer and Ask's answer still come first.
+            (&[Event, NeedsYou, Music], BOTH_COVER, NeedsYou, &[NeedsYou, Music, Event]),
+            (&[Event, Error, Busy], BOTH_COVER, Error, &[Error, Busy, Event]),
+            (&[Event, Focus, Music], BOTH_COVER, Focus, &[Focus, Music, Event]),
+            (&[Event, Assistant, Busy], PLAIN, Assistant, &[Assistant, Event, Busy]),
+        ];
+        for (claims, policy, want, order) in rows {
+            let d = settled(claims, *policy);
+            assert_eq!(d.pill, *want, "claims {claims:?}, {policy:?}");
+            let mut full = order.to_vec();
+            full.push(Idle);
+            assert_eq!(d.order, full, "claims {claims:?}, {policy:?}");
+        }
+        // The page's dev overlay says why the reminder waits.
+        let why = |claims: &[Key], policy: Policy| {
+            let d = settled(claims, policy);
+            (d.reason.clone(), d.queue.iter().find(|q| q.key == Event).map(|q| (q.status, q.reason.clone())))
+        };
+        assert_eq!(
+            why(&[Event, Music], MUSIC_COVERS),
+            ("music covers the event reminder (Settings → Calendar)".into(), Some((Status::Waiting, EVENT_BEHIND_MUSIC.into())))
+        );
+        assert_eq!(
+            why(&[Event, Busy], CLAUDE_COVERS),
+            ("agent status covers the event reminder (Settings → Calendar)".into(), Some((Status::Waiting, EVENT_BEHIND_AGENT.into())))
+        );
+        assert_eq!(why(&[Event, Busy, Music], BOTH_COVER).1, Some((Status::Waiting, EVENT_BEHIND_BOTH.into())));
+        assert_eq!(why(&[Event, Busy], PLAIN).0, EVENT_SOON);
+        // Without a reminder on offer, music and agent status keep their own reasons.
+        assert_eq!(settled(&[Music], BOTH_COVER).reason, "music playing, nothing more urgent");
+        assert_eq!(settled(&[Busy, Music], MUSIC_FIRST_BOTH).reason, "music is given the pill (Settings → Spotify)");
+    }
+
+    #[test]
+    fn a_reminder_covered_by_music_shows_when_the_music_stops() {
+        run(MUSIC_COVERS, &[
+            Step { at: 0.0, claims: &[Music], pill: Music, cause: Some(Cause::Replaced), recheck: None, note: "music" },
+            Step { at: 5_000.0, claims: &[Music, Event], pill: Music, cause: None, recheck: None, note: "a reminder arrives: music covers it, nothing waits on a clock" },
+            Step { at: 9_000.0, claims: &[Event], pill: Event, cause: Some(Cause::Returned), recheck: None, note: "music stopped: the reminder that was waiting shows at once" },
+        ]);
+        run(PLAIN, &[
+            Step { at: 0.0, claims: &[Music], pill: Music, cause: Some(Cause::Replaced), recheck: None, note: "music" },
+            Step { at: 5_000.0, claims: &[Music, Event], pill: Event, cause: Some(Cause::Replaced), recheck: None, note: "nothing covers the reminder: it replaces music" },
+            Step { at: 8_000.0, claims: &[Music], pill: Music, cause: Some(Cause::Returned), recheck: None, note: "the reminder ran out: music again" },
+        ]);
     }
 
     #[test]
@@ -671,12 +774,18 @@ mod tests {
 
     #[test]
     fn one_source_moving_on_is_not_a_takeover() {
-        run(PLAIN, &[
+        run(CLAUDE_COVERS, &[
             Step { at: 0.0, claims: &[Music], pill: Music, cause: Some(Cause::Replaced), recheck: None, note: "music" },
             Step { at: 1_000.0, claims: &[Music, Busy], pill: Busy, cause: Some(Cause::Replaced), recheck: None, note: "busy takes the pill" },
             Step { at: 1_300.0, claims: &[Music, Done], pill: Done, cause: Some(Cause::Followed), recheck: None, note: "busy became done 300 ms later: no limit, music does not flash in between" },
             Step { at: 1_400.0, claims: &[Music, Busy], pill: Busy, cause: Some(Cause::Followed), recheck: None, note: "and busy again" },
-            Step { at: 1_500.0, claims: &[Music, Busy, Event], pill: Busy, cause: None, recheck: None, note: "an event does not interrupt a working agent" },
+            Step { at: 1_500.0, claims: &[Music, Busy, Event], pill: Busy, cause: None, recheck: None, note: "an event does not interrupt a working agent that covers it" },
+        ]);
+        // When nothing covers the reminder it still waits for the agent's state to have its moment.
+        run(PLAIN, &[
+            Step { at: 0.0, claims: &[Busy], pill: Busy, cause: Some(Cause::Replaced), recheck: None, note: "busy" },
+            Step { at: 100.0, claims: &[Busy, Event], pill: Busy, cause: None, recheck: Some(300.0), note: "the reminder waits out busy's dwell" },
+            Step { at: 400.0, claims: &[Busy, Event], pill: Event, cause: Some(Cause::Replaced), recheck: None, note: "then takes the pill" },
         ]);
     }
 
@@ -729,6 +838,8 @@ mod tests {
         assert_eq!(json, r#"["peek:permission","needs-you","idle"]"#);
         let input: Input = serde_json::from_str(r#"{"seq":3,"claims":[{"key":"peek:ask","token":"s1"},{"key":"music"}],"policy":{"musicFirst":true}}"#).unwrap();
         assert_eq!((input.seq, input.claims.len(), input.policy.music_first, input.policy.focus_dnd), (3, 2, true, false));
+        let input: Input = serde_json::from_str(r#"{"claims":[],"policy":{"musicOverEvent":true,"claudeOverEvent":false}}"#).unwrap();
+        assert_eq!((input.policy.music_over_event, input.policy.claude_over_event), (true, false));
     }
 }
 
